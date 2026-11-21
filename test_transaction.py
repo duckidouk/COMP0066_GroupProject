@@ -158,8 +158,8 @@ try:
         conn.execute("UPDATE users SET name = 'Should go' WHERE user_id = ?", (pid,))
         with app.transaction(conn):
             conn.execute("UPDATE users SET email = 'gone@therapylink.test' WHERE user_id = ?", (pid,))
-            raise app.Refused("a rule says no")
-except app.Refused:
+            raise app.BusinessRuleError("a rule says no")
+except app.BusinessRuleError:
     pass
 check("nested: an error in the inner part undoes the outer change too",
       one(conn, "SELECT name || ' ' || email FROM users WHERE user_id = ?", pid) == "Outer inner@therapylink.test"
@@ -182,7 +182,7 @@ check("busy: nothing was saved",
       one(B, "SELECT assigned_practitioner_id FROM patient_profiles WHERE patient_id = ?", ids["patient68"]) is None)
 text = run(B, [patient_no(B, "Rowan Foster"), mhwp_no(B, "Dr Aisha Khan"), "y", "0"], app.screen_allocations, B)
 check("busy: after the other writer finished, the same action works", "Done. Rowan Foster is now allocated" in text)
-check("busy: problem_text keeps other messages as they are", app.problem_text(app.Refused("No.")) == "No.")
+check("busy: error_text keeps other messages as they are", app.error_text(app.BusinessRuleError("No.")) == "No.")
 
 # ---------------------------------------------------------------- 5. a crash in the middle saves nothing
 path, conn, ids = setup()

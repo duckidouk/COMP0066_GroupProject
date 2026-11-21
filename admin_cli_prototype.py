@@ -261,7 +261,6 @@ def alive_rows(conn, user_id=None, patient_id=None, practitioner_id=None):
     # .fetchall() collects the result as a Python list of rows
 
 
-
 def write_email(conn, to_user_id, address, subject, body):
     conn.execute("INSERT INTO emails(to_user_id,to_address,subject,body,sent_at) VALUES (?,?,?,?,?)",
                  (to_user_id, address, subject, body, ts(now())))
@@ -593,7 +592,7 @@ def screen_allocations(conn):
             else:
                 a2b_reallocate(conn, p)
         except (BusinessRuleError, sqlite3.Error) as e:
-            print(f"\n  Nothing was changed. {iserror_text(e)}")
+            print(f"\n  Nothing was changed. {error_text(e)}")
     
 
 def a2_allocate(conn, p):
@@ -621,7 +620,7 @@ def a2b_reallocate(conn, p):
     if m is None:
         print("  Cancelled.")
         return
-    rows = live_rows(conn, patient_id=p["user_id"], practitioner_id=cur)
+    rows = alive_rows(conn, patient_id=p["user_id"], practitioner_id=cur)
     print(f"\nMoving {p['name']} from {p['mname']} to {m['name']}.")
     bookings_block(rows)                          # prints "none" when there are no bookings
     if not ask_confirm("Are you sure? (y/n): "):
@@ -755,7 +754,7 @@ def a4_delete(conn, uid):
         print(f"   notes written by this MHWP stay, with the author left empty: "
               f"{q('SELECT COUNT(*) FROM patient_notes WHERE practitioner_id=?')}")
         print(f"   patients left without an MHWP ({len(pats)}): {', '.join(pats) or 'none'}")
-    bookings_block(live_rows(conn, user_id=uid))
+    bookings_block(alive_rows(conn, user_id=uid))
     print("This cannot be undone.")
     if not ask_confirm("Continue? (y/n): "):
         print("  Nothing was changed.")
@@ -778,7 +777,7 @@ def a5_disable(conn, uid):
             "SELECT u.name FROM patient_profiles pp JOIN users u ON u.user_id=pp.patient_id "
             "WHERE pp.assigned_practitioner_id=? ORDER BY u.user_id", (uid,))]
         print(f"   patients who lose their MHWP ({len(pats)}): {', '.join(pats) or 'none'}")
-    bookings_block(live_rows(conn, user_id=uid))
+    bookings_block(alive_rows(conn, user_id=uid))
     print("Cancelled bookings are not restored if the account is re enabled.")
     if not ask_confirm("Continue? (y/n): "):
         print("  Nothing was changed.")
