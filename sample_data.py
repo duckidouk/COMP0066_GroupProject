@@ -483,6 +483,8 @@ SAMPLE_PATIENT_NOTES = [
     ("patient2", "mhwp2", "Patient identified taking regular breaks as a helpful coping strategy."),
 ]
 
+# The first three are older history; the rest are upcoming (20 Nov - 4 Dec 2026).
+# "confirmed" = booked and accepted by the MHWP, "requested" = waiting for the MHWP.
 SAMPLE_APPOINTMENTS = [
     ("patient1", "mhwp1", "2026-11-12T10:00:00", "confirmed", "2026-11-10T11:00:00"),
     ("patient1", "mhwp1", "2026-11-13T14:00:00", "requested", "2026-11-10T11:00:00"),
