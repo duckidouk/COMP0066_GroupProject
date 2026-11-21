@@ -205,7 +205,7 @@ def get_user(conn, uid):
 def require_user(conn, uid):    # the function insists on something being true
     u = get_user(conn, uid)
     if u is None:
-        raise BusinessRuleError("The user no longer exists. The list may be out of date.")
+        raise BusinessRuleError("That patient has no profile record, so nothing was changed.")
     return u
 
 
@@ -267,94 +267,143 @@ def write_email(conn, to_user_id, address, subject, body):
 
 
 def cancel_and_email(conn, rows, reason):
-    """Call inside a transaction. Cancels each booking and emails both sides."""
-    for r in rows:
-        conn.execute("UPDATE appointments SET status='cancelled' WHERE appointment_id=?",
-                     (r["appointment_id"],))
-        when = show(r["scheduled_time"])
-        subject = f"Appointment cancelled: {when}"
-        body = (f"The appointment on {when} between {r['pname']} and {r['mname']} "
-                f"was cancelled because {reason}.")
-        write_email(conn, r["patient_id"], r["pemail"], subject, body)
-        write_email(conn, r["practitioner_id"], r["memail"], subject, body)
+    """Cancel each booking in rows and email both people about it."""
+    with transaction(conn):
+        for booking in rows:
+            conn.execute("UPDATE appointments SET status='cancelled' WHERE appointment_id=?",
+                         (booking["appointment_id"],))
+            # For each booking, the database changes the status of that appointment to cancelled
+
+            when = show(booking["scheduled_time"])     #Changes the stored time into a friendly form
+            subject = f"Appointment cancelled: {when}"
+            body = (f"The appointment on {when} between {booking['pname']} and {booking['mname']} "
+                    f"was cancelled because {reason}.")
+
+            write_email(conn, booking["patient_id"], booking["pemail"], subject, body)
+            write_email(conn, booking["practitioner_id"], booking["memail"], subject, body)
+            # Saves two emails with the same subject and body, to the patient and the MHWP, 
+            # in the emails table of the database
+
     return len(rows)
 
 
 def guard_admin(u):
+    # The rule is written one time and has one message
     if u["role"] == "admin":
         raise BusinessRuleError("The admin account is protected. It cannot be edited, disabled or deleted.")
 
 
 def allocate(conn, patient_id, mhwp_id):
     with transaction(conn):
+        # First check that both users exist, have the right role, and are active. If not, raise an error.
         require_active(conn, patient_id, "patient")
         require_active(conn, mhwp_id, "practitioner")
-        cur = conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=? WHERE patient_id=?",
+        result = conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=? WHERE patient_id=?",
                            (mhwp_id, patient_id))
-        if cur.rowcount == 0:                         # no such patient profile: do not pretend it worked
-            raise BusinessRuleError("That patient no longer exists. The list may be out of date.")
+        # When sends a command to the database with conn.execute(...), 
+        # the database sends something back. Python keep the answer in `result`.
+        if result.rowcount == 0:
+            raise BusinessRuleError("That patient has no profile record, so nothing was changed.")
+
+
+def current_mhwp_id(conn, patient_id):
+    """The id of the patient's MHWP, or None."""
+    # The function separates two cases that look alike:
+    # a) The patient has no MHWP, returns None (this is a normal answer)
+    # b) The patient has no profile record, raises an BusinessRuleError
+    row = conn.execute("SELECT assigned_practitioner_id FROM patient_profiles WHERE patient_id=?",
+                       (patient_id,)).fetchone()
+    if row is None:
+        raise BusinessRuleError("That patient has no profile record, so nothing was changed.")
+    return row["assigned_practitioner_id"]
+# Examples:
+# current_mhwp_id(conn, 5)   # Sam has Dr Ray (user 7)       -> 7
+# current_mhwp_id(conn, 6)   # Ana has a profile, no MHWP    -> None
+# current_mhwp_id(conn, 99)  # no profile for patient 99     -> BusinessRuleError
 
 
 def reallocate(conn, patient_id, new_mhwp_id):
-    with transaction(conn):                       # one unit: all or nothing
+    with transaction(conn):
+        # 1. Make sure both people are still valid.
         require_active(conn, patient_id, "patient")
         require_active(conn, new_mhwp_id, "practitioner")
-        row = conn.execute("SELECT assigned_practitioner_id FROM patient_profiles WHERE patient_id=?",
-                           (patient_id,)).fetchone()
-        if row is None:
-            raise BusinessRuleError("That patient no longer exists. The list may be out of date.")
-        old = row[0]
-        rows = alive_rows(conn, patient_id=patient_id, practitioner_id=old) if old else []
-        n = cancel_and_email(conn, rows, "the patient was reallocated to another MHWP")
+
+        # 2. Find the patient's current MHWP.
+        old_mhwp_id = current_mhwp_id(conn, patient_id)
+
+        # 3. Cancel the future bookings with that MHWP and email both sides.
+        bookings = []   # Sets the list to empty first. Nothing to cancel.
+        if old_mhwp_id is not None:
+            bookings = alive_rows(conn, patient_id=patient_id, practitioner_id=old_mhwp_id)
+        cancelled_count = cancel_and_email(conn, bookings, "the patient was reallocated to another MHWP")
+
+        # 4. Move the patient to the new MHWP.
         conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=? WHERE patient_id=?",
                      (new_mhwp_id, patient_id))
-    return n
+    return cancelled_count
 
 
 def update_field(conn, uid, col, value):
+    # col is written right into the SQL text
+    # So the function first checks that col is one of four known names
     if col not in {"name", "email", "gender", "date_of_birth"}:
-        raise ValueError(col)
+        raise ValueError(f"Cannot edit column: {col}")
+
     with transaction(conn):
-        u = require_user(conn, uid)
-        guard_admin(u)
-        if u["account_status"] == "disabled":
+        # Check that the user exists and is not an admin
+        user = require_user(conn, uid)
+        guard_admin(user)
+        if user["account_status"] == "disabled":
             raise BusinessRuleError("A disabled user cannot be edited. Re enable first.")
+
         conn.execute(f"UPDATE users SET {col}=? WHERE user_id=?", (value, uid))
 
 
 def delete_user(conn, uid):
     with transaction(conn):
-        u = require_user(conn, uid)
-        guard_admin(u)
-        rows = alive_rows(conn, user_id=uid)
-        n = cancel_and_email(conn, rows, f"the account of {u['name']} was deleted")
+        user = require_user(conn, uid)
+        guard_admin(user)
+        rows = alive_rows(conn, user_id=uid)    # Finds all future bookings that are still alive
+        n = cancel_and_email(conn, rows, f"the account of {user['name']} was deleted")
         conn.execute("DELETE FROM users WHERE user_id=?", (uid,))
     return n
 
 
 def disable_user(conn, uid):
+    """Disable an account. Cancels the user's future bookings, 
+    clears the MHWP links of that user, and marks the account as disabled with the time.
+    Returns how many bookings were cancelled."""
     with transaction(conn):
-        u = require_user(conn, uid)
-        guard_admin(u)
-        if u["account_status"] == "disabled":
+        user = require_user(conn, uid)
+        guard_admin(user)
+        if user["account_status"] == "disabled":
             raise BusinessRuleError("This user is already disabled.")
-        rows = alive_rows(conn, user_id=uid)
-        n = cancel_and_email(conn, rows, f"the account of {u['name']} was disabled")
-        if u["role"] == "patient":
+
+        # 1. Cancel their future bookings and email both sides
+        # `alive_rows` finds the future bookings where the user is the patient or the MHWP
+        bookings = alive_rows(conn, user_id=uid)
+        cancelled_count = cancel_and_email(conn, bookings, f"the account of {user['name']} was disabled")
+
+        # 2. Clear the allocation
+        if user["role"] == "patient":
             conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=NULL WHERE patient_id=?", (uid,))
         else:
             conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=NULL "
                          "WHERE assigned_practitioner_id=?", (uid,))
+
+        # 3. Disable the account and record the time
         conn.execute("UPDATE users SET account_status='disabled', disabled_at=? WHERE user_id=?",
                      (ts(now()), uid))
-    return n
+    return cancelled_count
 
 
 def reenable_user(conn, uid):
+    """Re enable an account. Cancelled bookings and old allocations are not restored."""
     with transaction(conn):
-        u = require_user(conn, uid)
-        if u["account_status"] != "disabled":
+        user = require_user(conn, uid)
+        if user["account_status"] != "disabled":
             raise BusinessRuleError("This user is not disabled.")
+
         conn.execute("UPDATE users SET account_status='active', disabled_at=NULL WHERE user_id=?", (uid,))
 
 
@@ -613,7 +662,7 @@ def a2b_reallocate(conn, p):
     row = conn.execute("SELECT assigned_practitioner_id AS a FROM patient_profiles WHERE patient_id=?",
                        (p["user_id"],)).fetchone()
     if row is None:
-        raise BusinessRuleError("That patient no longer exists. The list may be out of date.")
+        raise BusinessRuleError("That patient has no profile record, so nothing was changed.")
     cur = row["a"]
     print(f"\nREALLOCATE: {p['name']} is with {p['mname']}")
     m = pick_mhwp(conn, exclude_id=cur)
