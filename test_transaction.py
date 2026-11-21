@@ -109,17 +109,17 @@ check("no input: no ask or input call is written inside a transaction block", no
 # real screens: at every prompt, no transaction may be open
 path, conn, ids = setup()
 open_during_prompt.clear()
-okafor = ids["mhwp3"]
+shah = ids["mhwp3"]
 flows = [
-    ("allocate Sam Doyle", app.screen_allocations,
-     lambda: [patient_no(conn, "Sam Doyle"), mhwp_no(conn, "Dr Chloe Tan"), "y", "0"]),
-    ("reallocate Noah Green", app.screen_allocations,
-     lambda: [patient_no(conn, "Noah Green"), mhwp_no(conn, "Dr Ben Hughes", exclude_id=okafor), "y", "0"]),
-    ("edit Lucy Fraser's name", app.screen_users,
-     lambda: ["2", patient_no(conn, "Lucy Fraser"), "1", "1", "Lucy Grey", "0", "0"]),
-    ("disable Omar Haddad", app.screen_users, lambda: ["2", patient_no(conn, "Omar Haddad"), "3", "y", "0", "0"]),
-    ("re enable Omar Haddad", app.screen_users, lambda: ["2", patient_no(conn, "Omar Haddad"), "1", "0", "0"]),
-    ("delete Hana Kim", app.screen_users, lambda: ["2", patient_no(conn, "Hana Kim"), "2", "y", "0", "0"]),
+    ("allocate Rowan Foster", app.screen_allocations,
+     lambda: [patient_no(conn, "Rowan Foster"), mhwp_no(conn, "Dr Aisha Khan"), "y", "0"]),
+    ("reallocate Casey Bennett", app.screen_allocations,
+     lambda: [patient_no(conn, "Casey Bennett"), mhwp_no(conn, "Dr Daniel Green", exclude_id=shah), "y", "0"]),
+    ("edit Taylor Reed's name", app.screen_users,
+     lambda: ["2", patient_no(conn, "Taylor Reed"), "1", "1", "Taylor Grey", "0", "0"]),
+    ("disable Cameron Price", app.screen_users, lambda: ["2", patient_no(conn, "Cameron Price"), "3", "y", "0", "0"]),
+    ("re enable Cameron Price", app.screen_users, lambda: ["2", patient_no(conn, "Cameron Price"), "1", "0", "0"]),
+    ("delete Quinn Murphy", app.screen_users, lambda: ["2", patient_no(conn, "Quinn Murphy"), "2", "y", "0", "0"]),
 ]
 done = 0
 for name, screen, answers in flows:
@@ -133,8 +133,8 @@ check(f"no input: no transaction was open at any of the {len(open_during_prompt)
       len(open_during_prompt) > 20 and not any(open_during_prompt))
 check("no input: the six changes were saved",
       one(conn, "SELECT u.name FROM patient_profiles pp JOIN users u ON u.user_id = pp.assigned_practitioner_id "
-                "WHERE pp.patient_id = ?", ids["patient17"]) == "Dr Chloe Tan"
-      and one(conn, "SELECT name FROM users WHERE user_id = ?", ids["patient18"]) == "Lucy Grey"
+                "WHERE pp.patient_id = ?", ids["patient68"]) == "Dr Aisha Khan"
+      and one(conn, "SELECT name FROM users WHERE user_id = ?", ids["patient5"]) == "Taylor Grey"
       and one(conn, "SELECT account_status FROM users WHERE user_id = ?", ids["patient8"]) == "active"
       and one(conn, "SELECT COUNT(*) FROM users WHERE user_id = ?", ids["patient7"]) == 0)
 
@@ -174,19 +174,19 @@ path, A, ids = setup()
 B = app.connect(path, timeout=0.2)                  # short wait, so the test is fast
 A.execute("BEGIN IMMEDIATE")                        # another writer holds the lock
 open_during_prompt.clear()
-text = run(B, [patient_no(B, "Sam Doyle"), mhwp_no(B, "Dr Chloe Tan"), "y", "0"], app.screen_allocations, B)
+text = run(B, [patient_no(B, "Rowan Foster"), mhwp_no(B, "Dr Aisha Khan"), "y", "0"], app.screen_allocations, B)
 A.execute("ROLLBACK")
 check("busy: the screen says the database is busy", "Nothing was changed. The database is busy, try again." in text)
 check("busy: no Python error text on the screen", "Traceback" not in text and "OperationalError" not in text)
 check("busy: nothing was saved",
-      one(B, "SELECT assigned_practitioner_id FROM patient_profiles WHERE patient_id = ?", ids["patient17"]) is None)
-text = run(B, [patient_no(B, "Sam Doyle"), mhwp_no(B, "Dr Chloe Tan"), "y", "0"], app.screen_allocations, B)
-check("busy: after the other writer finished, the same action works", "Done. Sam Doyle is now allocated" in text)
+      one(B, "SELECT assigned_practitioner_id FROM patient_profiles WHERE patient_id = ?", ids["patient68"]) is None)
+text = run(B, [patient_no(B, "Rowan Foster"), mhwp_no(B, "Dr Aisha Khan"), "y", "0"], app.screen_allocations, B)
+check("busy: after the other writer finished, the same action works", "Done. Rowan Foster is now allocated" in text)
 check("busy: problem_text keeps other messages as they are", app.problem_text(app.Refused("No.")) == "No.")
 
 # ---------------------------------------------------------------- 5. a crash in the middle saves nothing
 path, conn, ids = setup()
-pid = ids["patient4"]                               # Liam Walker: has a future booking with his MHWP
+pid = ids["patient1"]                               # Jamie Taylor: has future bookings with their MHWP
 state = lambda c: (one(c, "SELECT assigned_practitioner_id FROM patient_profiles WHERE patient_id = ?", pid),
                    one(c, "SELECT COUNT(*) FROM appointments WHERE patient_id = ? AND status = 'cancelled'", pid),
                    one(c, "SELECT COUNT(*) FROM emails"))

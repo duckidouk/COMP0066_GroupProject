@@ -1,10 +1,3 @@
-"""TherapyLink admin screens: a sketch of the command line interface, not the final app.
-
-Run:     python admin_cli_prototype.py
-
-Needs only core Python (sqlite3), plus Pandas for the reports.
-The schema is read from schema_stats.sql in the same folder.
-"""
 import calendar
 from contextlib import contextmanager
 import os
@@ -14,59 +7,65 @@ import sqlite3
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
-
 import pandas as pd
 
-# When this file runs as a script, Python names it "__main__". The next line also registers it as
-# "admin_cli_prototype", so admin_extras.py gets THIS copy when it imports it, not a second copy
 sys.modules.setdefault("admin_cli_prototype", sys.modules[__name__])
-import admin_extras as extras
+import admin_reports as reports
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = os.path.join(HERE, "schema_stats.sql")
 DB = os.environ.get("DB_PATH", os.path.join(HERE, "therapylink_demo.db"))
 
-_fixed_now = None      # None means the real time. Tests set a fixed time with set_now().
+_fixed_now = None   # No fake time is set, for use inside this file only
 
 
-def now():
-    """The current time. Every date rule in this file uses it, so a test can fix the time."""
-    return _fixed_now or datetime.now()
+def now():      # Needs no input, so that it can be faked for testing. 
+    return _fixed_now or datetime.now()     # datetime.now() is the real clock
+# NOW is now a function, which returns the real time unless set_now has faked it. 
+# It exists so tests can control time.
 
 
 def set_now(when):
-    """For tests only: make now() return this datetime. set_now(None) goes back to the real time."""
     global _fixed_now
     _fixed_now = when
 
 ROLE = {"admin": "admin", "practitioner": "MHWP", "patient": "patient"}
 GENDERS = [("female", "female"), ("male", "male"),
            ("non_binary", "non binary"), ("prefer_not_to_say", "prefer not to say")]
-GENDER_LABEL = dict(GENDERS)
-MIN_GROUP = 3          # smaller groups are hidden in the reports
+GENDER_LABEL = dict(GENDERS)    # add a new gender to GENDERS, GENDER_LABEL updates itself
+MIN_GROUP = 3   # smaller groups are hidden in the reports. Small groups are hidden to protect the privacy of the patients
 WIDTH = 58
 
 
-class Refused(Exception):
-    """A rule of the app says no. Nothing has been changed."""
+class BusinessRuleError(Exception):   
+    # only to tell apart from other errors
+    # inherits everything from Exception
+    pass
 
 
-# ---------------------------------------------------------------- small helpers
+# ---------------------------------------------------------------- tools
+# SQLite has no real datetime type, so dates are stored as text.
+# `ts` (timestamp) turns a datetime into text for the database
+# `show` converts it back to something readable
+
 def ts(d):
     return d.strftime("%Y-%m-%d %H:%M")
 
 
 def show(t):
-    return datetime.strptime(t, "%Y-%m-%d %H:%M").strftime("%a %d %b %H:%M")
+    return datetime.strptime(t, "%Y-%m-%d %H:%M").strftime("%a %d %b %H:%M")    
+    # `strftime` turns a datetime into text
+    # `strptime` turns text into a datetime 
+    # show("2026-11-21 14:30")   output: "Sat 21 Nov 14:30"
 
 
 def show_date(iso):
-    return datetime.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y") if iso else "not given"
+    return datetime.strptime(iso, "%Y-%m-%d").strftime("%d/%m/%Y") if iso else "not given"  
 
 
 def week_bounds():
     today = now()
-    monday = (today - timedelta(days=today.weekday())).replace(hour=0, minute=0)
+    monday = (today - timedelta(days=today.weekday())).replace(hour=0, minute=0)    # weekday() gives the day of the week as a number. Monday is 0, Tuesday is 1
     return monday, monday + timedelta(days=7)
 
 
@@ -76,30 +75,30 @@ def heading(text):
     print("=" * WIDTH)
 
 
-def frame(conn, sql, params=()):
+def frame(conn, sql, params=()):    # `frame` runs SQL into a pandas DataFrame
     cur = conn.execute(sql, params)
     cols = [d[0] for d in cur.description]
     return pd.DataFrame([tuple(r) for r in cur.fetchall()], columns=cols)
 
 
-# ---------------------------------------------------------------- input (A9)
+# ---------------------------------------------------------------- input
 def ask(prompt):
-    return input(prompt).strip()
+    return input(prompt).strip()    # .strip() removes spaces from the start and the end of the text
 
 
 def ask_number(prompt, lo, hi):
     while True:
-        v = ask(prompt)
-        if v.isdecimal() and lo <= int(v) <= hi:
-            return int(v)
+        answer = ask(prompt)    
+        if answer.isdecimal() and lo <= int(answer) <= hi:  # ask() returns a string, so we need to check if it is a number
+            return int(answer)
         print(f"  Please type a number from {lo} to {hi}.")
 
 
 def ask_confirm(prompt):
     while True:
-        v = ask(prompt).lower()
-        if v in ("y", "n"):
-            return v == "y"
+        answer = ask(prompt).lower()
+        if answer in ("y", "n"):
+            return answer == "y"
         print("  Please type y or n (capital Y or N also work).")
 
 
@@ -111,125 +110,156 @@ def ask_valid(prompt, parser):
         print("  " + problem)
 
 
-def parse_name(v):
-    """Realistic names only (the brief asks us to refuse infeasible names). This is about realism,
-    NOT about SQL injection: that is prevented by the ? placeholders in every query."""
-    v = " ".join(v.replace("\u2019", "'").split())          # trim, collapse spaces, straight apostrophe
-    if not 2 <= len(v) <= 60:
+def parse_name(name):
+    name = " ".join(name.replace("\u2019", "'").split())    # changes the curly apostrophe to the straight apostrophe
+    if not 2 <= len(name) <= 60:
         return None, "The name must be 2 to 60 characters."
-    # letters (any language), optionally ending in a full stop, joined by one space, hyphen or apostrophe
-    if not re.fullmatch(r"[^\W\d_]+\.?(?:(?: |['\-])[^\W\d_]+\.?)*", v):
+    if not re.fullmatch(r"[^\W\d_]+\.?(?:(?: |['\-])[^\W\d_]+\.?)*", name):
+        # [^\W\d_] : a word character, but not a digit and not an underscore
+        # \.? : an optional dot
+        # (?: |['\-]) : a space, an apostrophe or a hyphen
         return None, "Use letters only, with spaces, hyphens or apostrophes between parts. Example: Mary-Jane O'Neil"
-    return v, None
+    return name, None
 
 
-def parse_email(v):
-    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v):
-        return None, "That is not an email address. Example: name@example.org"
-    return v, None
+def parse_email(email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return None, "That is not a valid email address. Example: name@example.org"
+    return email, None
 
 
-def parse_dob(v):
-    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{4})", v)
-    if not m:
-        return None, "Use the form DD/MM/YYYY, for example 14/03/1992."
-    day, month, year = map(int, m.groups())
+def parse_dob(dob):
+    parts = dob.split("/")
+    if len(parts) != 3 or not all(p.isdecimal() for p in parts) or len(parts[2]) != 4:
+        return None, "Use the format DD/MM/YYYY. Example: 31/12/1998"
+
+    day, month, year = map(int, parts)
+
     if year < 1900:
         return None, "The year must be 1900 or later."
-    if not 1 <= month <= 12:
+    if month < 1 or month > 12:
         return None, "The month must be from 1 to 12."
-    last = calendar.monthrange(year, month)[1]     # knows leap years: February is 29 in 2024, 28 in 2026
-    if not 1 <= day <= last:
-        return None, f"{calendar.month_name[month]} {year} has {last} days, so {day} is not a valid day."
-    d = datetime(year, month, day)
-    if d > now():
+
+    days_in_month = calendar.monthrange(year, month)[1]
+    if day < 1 or day > days_in_month:
+        return None, f"{calendar.month_name[month]} {year} only has {days_in_month} days."
+
+    born = datetime(year, month, day)
+    if born > now():
         return None, "A date of birth cannot be in the future."
-    return d.strftime("%Y-%m-%d"), None
+
+    return born.strftime("%Y-%m-%d"), None
 
 
 # ---------------------------------------------------------------- database
-def connect(path=DB, timeout=5):
-    # isolation_level=None: Python does not start transactions by itself. transaction() below does it,
-    # so that the reads and the writes of one action are in the same transaction.
-    # timeout=5: if another connection is writing, wait up to 5 seconds before "database is locked".
-    conn = sqlite3.connect(path, isolation_level=None, timeout=timeout)
-    conn.execute("PRAGMA foreign_keys = ON")      # off by default, so set it on every connection
+NO_AUTO_TRANSACTION = None
+# the program does not start transactions automatically, transaction() below does it
+# so that the reads and the writes of one action are in the same transaction
+
+def connect(path=DB, timeout=5):    # timeout=5: if another connection is writing, wait up to 5 seconds before "database is locked"
+    conn = sqlite3.connect(path, isolation_level=NO_AUTO_TRANSACTION, timeout=timeout)
+    conn.execute("PRAGMA foreign_keys = ON")    # off by default, so set it on every connection
     conn.row_factory = sqlite3.Row
     return conn
 
 
 @contextmanager
 def transaction(conn):
-    """One unit: every read and write inside the with block happens together, or not at all.
-    BEGIN IMMEDIATE locks the database for writing before the first read, so no other connection
-    can change the data between our checks and our changes. Any error undoes everything (ROLLBACK).
+    """Saves all the changes in the block together. 
+    If there is an error, none are saved."""
 
-    Rules:
-      * Never ask for input inside the with block. The lock stays on while the admin reads a prompt,
-        and every other writer must wait. Ask first, then open the transaction and check again inside.
-      * If a transaction is already open (one action inside another), this one joins it. The outer
-        transaction then commits or rolls back everything, because SQLite cannot start a second one."""
-    if conn.in_transaction:                       # already inside a transaction: join it
-        yield
+    # Join the transaction that is already open
+    # The outer one decides whether to save or undo
+    if conn.in_transaction:                     
+        yield   # pause the function, run the block, then resume here
         return
+
+    # Everything from here is one group, so nobody else can 
+    # change the data between checks and updates
     conn.execute("BEGIN IMMEDIATE")
     try:
         yield
-    except BaseException:                         # BaseException also covers Ctrl+C in the middle
-        conn.execute("ROLLBACK")
+    except BaseException:                     
+        conn.execute("ROLLBACK")    # Something failed, undo everything, then pass the error on
         raise
-    conn.execute("COMMIT")
+    conn.execute("COMMIT")  # No error, save the whole group
 
 
-def problem_text(e):
-    """The message for an action that was refused or failed."""
+def error_text(e):
+    """A user-friendly message for a database error, instead of showing the admin the raw error."""
     if isinstance(e, sqlite3.OperationalError) and "locked" in str(e):
         return "The database is busy, try again."
     return str(e)
 
 
+# get_user(conn, uid) returns None when the user is missing
+# require_user(conn, uid) raises BusinessRuleError with a message when the user is missing
+
 def get_user(conn, uid):
+    """The function does not decide what to do when the user is missing."""
     return conn.execute("SELECT * FROM users WHERE user_id=?", (uid,)).fetchone()
+    # .fetchone() takes the next row that have not been read yet
+    # .fetchall()[0] stops with an IndexError when the answer has no rows (a missing user)
 
 
-def require_user(conn, uid):
-    """Like get_user, but a missing user is a clear refusal, not a crash. A user can disappear between
-    showing the list and acting on it (for example another terminal deleted them)."""
+def require_user(conn, uid):    # the function insists on something being true
     u = get_user(conn, uid)
     if u is None:
-        raise Refused("That user no longer exists. The list may be out of date.")
+        raise BusinessRuleError("The user no longer exists. The list may be out of date.")
     return u
 
 
 def require_active(conn, uid, role):
-    """The user must exist, have this role, and be active. Call it inside the transaction, just before
-    the change, because the user can be deleted or disabled after the list was shown."""
+    """The user must exist, have this role, and be active. 
+    If all three are true, it returns the user's row. 
+    If one is false, it raises an user-friendly error message for the admin."""
     u = require_user(conn, uid)
     if u["role"] != role:
-        raise Refused(f"{u['name']} is not {'a patient' if role == 'patient' else 'an ' + ROLE[role]}.")
+        # u["role"] is the column role of the user's row
+        # `role` is the desired role, the third input of require_active(conn, uid, role)
+        raise BusinessRuleError(f"{u['name']} is not {'a patient' if role == 'patient' else 'an ' + ROLE[role]}.")
     if u["account_status"] != "active":
-        raise Refused(f"{u['name']} is disabled. Re enable the account first.")
+        raise BusinessRuleError(f"{u['name']} is disabled. Re enable the account first.")
     return u
+# ---------------------------------------------------------------- data changes that affect live actions
 
 
-def live_rows(conn, user_id=None, patient_id=None, practitioner_id=None):
-    """Future requested or confirmed bookings, optionally filtered."""
-    sql = """SELECT a.*, p.name AS pname, p.email AS pemail, m.name AS mname, m.email AS memail
-             FROM appointments a
-             JOIN users p ON p.user_id = a.patient_id
-             JOIN users m ON m.user_id = a.practitioner_id
-             WHERE a.status IN ('requested','confirmed') AND a.scheduled_time > ?"""
-    params = [ts(now())]
+def alive_rows(conn, user_id=None, patient_id=None, practitioner_id=None):   
+    # All three inputs are optional 
+    # If one is given, it filters the bookings to that user, patient or practitioner
+    """This function returns the future bookings that are still alive: 
+        the status is requested or confirmed, and the time is later than now, 
+        with the names and emails of the patient and the MHWP """
+    conditions = ["a.status IN ('requested', 'confirmed')", "a.scheduled_time > ?"]
+    # a is the alias for the appointments table
+    values = [ts(now())]
+
     if user_id is not None:
-        sql += " AND (a.patient_id=? OR a.practitioner_id=?)"
-        params += [user_id, user_id]
+        # If the caller gave user_id, the function adds one condition ("the user is the patient or the MHWP")
+        conditions.append("(a.patient_id = ? OR a.practitioner_id = ?)")
+        values += [user_id, user_id]
     if patient_id is not None:
-        sql += " AND a.patient_id=?"
-        params.append(patient_id)
+        conditions.append("a.patient_id = ?")
+        values.append(patient_id)
     if practitioner_id is not None:
-        sql += " AND a.practitioner_id=?"
-        params.append(practitioner_id)
-    return conn.execute(sql + " ORDER BY a.scheduled_time", params).fetchall()
+        conditions.append("a.practitioner_id = ?")
+        values.append(practitioner_id)
+
+    where = " AND ".join(conditions)
+    # p = patient, m = MHWP
+    query = f"""
+        SELECT a.*, p.name AS pname, p.email AS pemail, m.name AS mname, m.email AS memail
+        FROM appointments a
+        JOIN users p ON p.user_id = a.patient_id
+        JOIN users m ON m.user_id = a.practitioner_id
+        WHERE {where}
+        ORDER BY a.scheduled_time
+    """
+    return conn.execute(query, values).fetchall()
+    # your Python code  ->  sqlite3 library  ->  SQLite (the database engine)  ->  the file therapylink_demo.db
+    #   (text of SQL)        (sends the text)     (reads and runs the SQL)          (the data)
+    # .fetchall() collects the result as a Python list of rows
+
 
 
 def write_email(conn, to_user_id, address, subject, body):
@@ -253,7 +283,7 @@ def cancel_and_email(conn, rows, reason):
 
 def guard_admin(u):
     if u["role"] == "admin":
-        raise Refused("The admin account is protected. It cannot be edited, disabled or deleted.")
+        raise BusinessRuleError("The admin account is protected. It cannot be edited, disabled or deleted.")
 
 
 def allocate(conn, patient_id, mhwp_id):
@@ -263,7 +293,7 @@ def allocate(conn, patient_id, mhwp_id):
         cur = conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=? WHERE patient_id=?",
                            (mhwp_id, patient_id))
         if cur.rowcount == 0:                         # no such patient profile: do not pretend it worked
-            raise Refused("That patient no longer exists. The list may be out of date.")
+            raise BusinessRuleError("That patient no longer exists. The list may be out of date.")
 
 
 def reallocate(conn, patient_id, new_mhwp_id):
@@ -273,9 +303,9 @@ def reallocate(conn, patient_id, new_mhwp_id):
         row = conn.execute("SELECT assigned_practitioner_id FROM patient_profiles WHERE patient_id=?",
                            (patient_id,)).fetchone()
         if row is None:
-            raise Refused("That patient no longer exists. The list may be out of date.")
+            raise BusinessRuleError("That patient no longer exists. The list may be out of date.")
         old = row[0]
-        rows = live_rows(conn, patient_id=patient_id, practitioner_id=old) if old else []
+        rows = alive_rows(conn, patient_id=patient_id, practitioner_id=old) if old else []
         n = cancel_and_email(conn, rows, "the patient was reallocated to another MHWP")
         conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=? WHERE patient_id=?",
                      (new_mhwp_id, patient_id))
@@ -289,7 +319,7 @@ def update_field(conn, uid, col, value):
         u = require_user(conn, uid)
         guard_admin(u)
         if u["account_status"] == "disabled":
-            raise Refused("A disabled user cannot be edited. Re enable first.")
+            raise BusinessRuleError("A disabled user cannot be edited. Re enable first.")
         conn.execute(f"UPDATE users SET {col}=? WHERE user_id=?", (value, uid))
 
 
@@ -297,7 +327,7 @@ def delete_user(conn, uid):
     with transaction(conn):
         u = require_user(conn, uid)
         guard_admin(u)
-        rows = live_rows(conn, user_id=uid)
+        rows = alive_rows(conn, user_id=uid)
         n = cancel_and_email(conn, rows, f"the account of {u['name']} was deleted")
         conn.execute("DELETE FROM users WHERE user_id=?", (uid,))
     return n
@@ -308,8 +338,8 @@ def disable_user(conn, uid):
         u = require_user(conn, uid)
         guard_admin(u)
         if u["account_status"] == "disabled":
-            raise Refused("This user is already disabled.")
-        rows = live_rows(conn, user_id=uid)
+            raise BusinessRuleError("This user is already disabled.")
+        rows = alive_rows(conn, user_id=uid)
         n = cancel_and_email(conn, rows, f"the account of {u['name']} was disabled")
         if u["role"] == "patient":
             conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=NULL WHERE patient_id=?", (uid,))
@@ -325,7 +355,7 @@ def reenable_user(conn, uid):
     with transaction(conn):
         u = require_user(conn, uid)
         if u["account_status"] != "disabled":
-            raise Refused("This user is not disabled.")
+            raise BusinessRuleError("This user is not disabled.")
         conn.execute("UPDATE users SET account_status='active', disabled_at=NULL WHERE user_id=?", (uid,))
 
 
@@ -335,38 +365,31 @@ def agreed_time(t):
     return t.replace("T", " ")[:16]
 
 
-def seed(conn):
-    """Sample data, created only when the users table is empty.
+TEAM_DAY = datetime(2026, 11, 20)   # sample_data.py is written as if today is this day
 
-    Part 1 is the team's sample data, imported from sample_data.py, with times converted to the agreed format.
-    Part 2 adds more MHWPs and patients, so that every admin screen and report has something to show:
-    a disabled MHWP and patient, unallocated patients, bookings in all three statuses, gender and date
-    of birth, 30 days of moods, and groups big enough for the reports."""
+
+def seed(conn):
+    
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
-        return                                    # seed only when users is empty
+        return                                    
     import sample_data as team                    # the team's sample data (sample_data.py)
     rng = random.Random(7)
-    created = "2026-09-01 09:00"
-    today = now()                                 # moods are made for the 30 days before this time
+    today = now()
+    shift = timedelta(days=(today.date() - TEAM_DAY.date()).days)
 
-    def add_user(username, name, role, gender=None, dob=None, status="active", password="",
-                 email=None, created_at=created):
-        cur = conn.execute(
-            "INSERT INTO users(username,password,name,email,role,account_status,created_at,disabled_at,"
-            "gender,date_of_birth) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (username, password, name, email or f"{username}@therapylink.test", role, status, created_at,
-             "2026-10-20 09:00" if status == "disabled" else None, gender, dob))
-        return cur.lastrowid
+    def team_time(t):
+        return ts(datetime.strptime(agreed_time(t), "%Y-%m-%d %H:%M") + shift)
 
     with transaction(conn):
         # ---- part 1: the team's sample data
         uid = {}
         for username, password, name, email, role, created_at in team.SAMPLE_USERS:
-            uid[username] = add_user(username, name, role, password=password, email=email,
-                                     created_at=agreed_time(created_at))
+            uid[username] = conn.execute(
+                "INSERT INTO users(username,password,name,email,role,created_at) VALUES (?,?,?,?,?,?)",
+                (username, password, name, email, role, team_time(created_at))).lastrowid
         for patient, contact, mhwp in team.SAMPLE_PATIENT_PROFILES:
             conn.execute("INSERT INTO patient_profiles(patient_id, emergency_contact_email, "
-                         "assigned_practitioner_id) VALUES (?,?,?)", (uid[patient], contact, uid[mhwp]))
+                         "assigned_practitioner_id) VALUES (?,?,?)", (uid[patient], contact, uid.get(mhwp)))
         cond = {}
         for name, description in team.SAMPLE_CONDITIONS:
             cond[name] = conn.execute("INSERT INTO conditions(name, description) VALUES (?,?)",
@@ -374,85 +397,121 @@ def seed(conn):
         for patient, condition, mhwp in team.SAMPLE_PATIENT_CONDITIONS:
             conn.execute("INSERT INTO patient_conditions(patient_id, condition_id, practitioner_id) VALUES (?,?,?)",
                          (uid[patient], cond[condition], uid[mhwp]))
-        conn.executemany("INSERT INTO emotions(name, description) VALUES (?,?)", team.SAMPLE_EMOTIONS)
-        conn.executemany("INSERT INTO resources(name, url) VALUES (?,?)", team.SAMPLE_RESOURCES)
+        # Emotions and resources moved to resources.py, which writes to its own database when imported.
+        # The admin screens do not use them, so they are skipped when sample_data.py does not have them.
+        conn.executemany("INSERT INTO emotions(name, description) VALUES (?,?)",
+                         getattr(team, "SAMPLE_EMOTIONS", []))
+        conn.executemany("INSERT INTO resources(name, url) VALUES (?,?)", getattr(team, "SAMPLE_RESOURCES", []))
+        logged = set()                            # (patient id, day) pairs that have a team mood
         for patient, score, comment, created_at in team.SAMPLE_MOOD_ENTRIES:
+            when = team_time(created_at)
             conn.execute("INSERT INTO mood_entries(patient_id,score,comment,created_at) VALUES (?,?,?,?)",
-                         (uid[patient], score, comment, agreed_time(created_at)))
-        for patient, content in team.SAMPLE_JOURNAL_ENTRIES:   # times as in sample_data.py, agreed format
+                         (uid[patient], score, comment, when))
+            logged.add((uid[patient], when[:10]))
+        for patient, content in team.SAMPLE_JOURNAL_ENTRIES:
             conn.execute("INSERT INTO journal_entries(patient_id, content, created_at) VALUES (?,?,?)",
-                         (uid[patient], content, "2026-11-10 10:00"))
+                         (uid[patient], content, team_time("2026-11-10T10:00:00")))
         for patient, mhwp, content in team.SAMPLE_PATIENT_NOTES:
             conn.execute("INSERT INTO patient_notes(patient_id, practitioner_id, content, created_at) VALUES (?,?,?,?)",
-                         (uid[patient], uid[mhwp], content, "2026-11-10 10:30"))
-        for patient, mhwp, when, status in team.SAMPLE_APPOINTMENTS:
-            conn.execute("INSERT INTO appointments(patient_id,practitioner_id,scheduled_time,status,created_at) "
-                         "VALUES (?,?,?,?,?)", (uid[patient], uid[mhwp], agreed_time(when), status, "2026-11-10 11:00"))
+                         (uid[patient], uid[mhwp], content, team_time("2026-11-10T10:30:00")))
+        # upcoming_sample_appointments() already uses today. OR IGNORE skips a slot that is already booked.
+        upcoming = team.upcoming_sample_appointments(today) if hasattr(team, "upcoming_sample_appointments") else []
+        for patient, mhwp, when, status, created_at in team.SAMPLE_APPOINTMENTS:
+            conn.execute("INSERT OR IGNORE INTO appointments(patient_id,practitioner_id,scheduled_time,status,"
+                         "created_at) VALUES (?,?,?,?,?)",
+                         (uid[patient], uid[mhwp], team_time(when), status, team_time(created_at)))
+        for patient, mhwp, when, status, created_at in upcoming:
+            conn.execute("INSERT OR IGNORE INTO appointments(patient_id,practitioner_id,scheduled_time,status,"
+                         "created_at) VALUES (?,?,?,?,?)",
+                         (uid[patient], uid[mhwp], agreed_time(when), status, agreed_time(created_at)))
 
-        # ---- part 2: more MHWPs and patients for the admin screens and reports
-        m = [add_user("mhwp3", "Dr Amara Okafor", "practitioner"),
-             add_user("mhwp4", "Dr Ben Hughes", "practitioner"),
-             add_user("mhwp5", "Dr Chloe Tan", "practitioner")]
-        add_user("mhwp6", "Dr Dana Reid", "practitioner", status="disabled")
+        # ---- part 2: admin data added to the team's own users
+        patients = [r[0] for r in conn.execute("SELECT user_id FROM users WHERE role='patient' ORDER BY user_id")]
+        genders = ["female", "male", "female", "non_binary", "male", "female", "prefer_not_to_say", "male"]
+        ages = [20, 23, 27, 30, 33, 38, 42, 46, 52, 58, 64]   # every age band gets patients
+        for i, p in enumerate(patients):
+            born = today.year - ages[i % len(ages)]
+            conn.execute("UPDATE users SET gender=?, date_of_birth=? WHERE user_id=?",
+                         (genders[i % len(genders)], f"{born}-{(i * 5) % 12 + 1:02d}-{(i * 7) % 27 + 1:02d}", p))
 
-        names = ["Maya Patel", "Liam Walker", "Sofia Rossi", "Noah Green", "Hana Kim", "Omar Haddad",
-                 "Ella Brooks", "Jack Murphy", "Zara Ahmed", "Grace Lee", "Tom Evans", "Robin Clarke",
-                 "Isla Grant", "Ravi Menon", "Sam Doyle", "Lucy Fraser", "Kit Morgan", "Daniel Cole"]
-        genders = "F M F N F M F M P F M N F M N F P M".split()
-        gmap = {"F": "female", "M": "male", "N": "non_binary", "P": "prefer_not_to_say"}
-        years = [2005, 2003, 2001, 1999, 1998, 1996, 1995, 1993, 1991, 1989,
-                 1986, 1984, 1981, 1978, 1975, 1972, 1968, 1964]
-        pid = []
-        for i, nm in enumerate(names):            # usernames patient3 to patient20, after the team's two
-            dob = f"{years[i]}-{(i * 5) % 12 + 1:02d}-{(i * 7) % 27 + 1:02d}"
-            status = "disabled" if nm == "Daniel Cole" else "active"
-            pid.append(add_user(f"patient{i + 3}", nm, "patient", gmap[genders[i]], dob, status))
+        def disable(username, unallocate):
+            conn.execute("UPDATE users SET account_status='disabled', disabled_at=? WHERE user_id=?",
+                         (ts((today - timedelta(days=5)).replace(hour=9, minute=0)), uid[username]))
+            conn.execute(unallocate, (uid[username],))
 
-        # allocations: 6 / 5 / 3, then three unallocated patients, then one disabled patient
-        owner = [0] * 6 + [1] * 5 + [2] * 3 + [None] * 4
-        for i, p in enumerate(pid):
-            conn.execute("INSERT INTO patient_profiles(patient_id, emergency_contact_email, "
-                         "assigned_practitioner_id) VALUES (?,?,?)",
-                         (p, f"contact{i + 3}@therapylink.test", m[owner[i]] if owner[i] is not None else None))
+        for username in ("patient68", "patient69"):          # unallocated patients
+            conn.execute("UPDATE patient_profiles SET assigned_practitioner_id=NULL WHERE patient_id=?",
+                         (uid[username],))
+        disable("patient70", "UPDATE patient_profiles SET assigned_practitioner_id=NULL WHERE patient_id=?")
+        # A disabled MHWP: as in disable_user, their live bookings are cancelled and their patients unallocated
+        conn.execute("UPDATE appointments SET status='cancelled' WHERE practitioner_id=? AND status!='cancelled'",
+                     (uid["mhwp30"],))
+        disable("mhwp30", "UPDATE patient_profiles SET assigned_practitioner_id=NULL WHERE assigned_practitioner_id=?")
 
-        def appt(pi, mi, when, status):
-            conn.execute("INSERT INTO appointments(patient_id,practitioner_id,scheduled_time,status,created_at) "
-                         "VALUES (?,?,?,?,?)", (pid[pi], m[mi], when, status, "2026-11-02 09:00"))
-
-        for pi, mi, when, st in [
-            (0, 0, "2026-11-09 10:00", "confirmed"), (0, 0, "2026-11-13 09:00", "confirmed"),
-            (0, 0, "2026-11-11 09:00", "cancelled"),
-            (1, 0, "2026-11-11 11:00", "confirmed"), (1, 0, "2026-11-17 14:00", "requested"),
-            (2, 0, "2026-11-13 11:00", "confirmed"),
-            (3, 0, "2026-11-13 14:00", "confirmed"), (3, 0, "2026-11-18 10:00", "requested"),
-            (4, 0, "2026-11-13 15:00", "confirmed"), (4, 0, "2026-11-16 09:00", "confirmed"),
-            (5, 0, "2026-11-19 13:00", "requested"),
-            (6, 1, "2026-11-10 09:00", "confirmed"), (6, 1, "2026-11-13 10:00", "confirmed"),
-            (7, 1, "2026-11-16 15:00", "confirmed"),
-            (8, 1, "2026-11-12 14:00", "confirmed"),
-            (9, 1, "2026-11-13 13:00", "requested"),
-            (11, 2, "2026-11-12 16:00", "confirmed"),
-            (12, 2, "2026-11-17 11:00", "confirmed"),
-            (13, 2, "2026-11-09 13:00", "confirmed"), (13, 2, "2026-11-20 12:00", "requested"),
-        ]:
-            appt(pi, mi, when, st)
-
-        # mood: one entry a day for 30 days, base 2 to 4 with noise of one point, so no accidental alerts
-        series = {1: [2, 2, 3, 3, 5, 5, 5],       # Liam Walker: a rise of 3 inside 7 days
-                  8: [3, 3, 4, 4, 6, 5, 4]}       # Zara Ahmed: a score of 6
-        for i, p in enumerate(pid):
-            if names[i] == "Daniel Cole":
+        # mood: one entry a day for 30 days, base 2 to 4 with noise of one point, so no accidental alerts.
+        # A day that already has a team mood keeps the team's entry.
+        series = {uid["patient4"]: [2, 2, 3, 3, 5, 5, 5],    # Jordan Kim: a rise of 3 inside 7 days
+                  uid["patient9"]: [3, 3, 4, 4, 6, 5, 4]}    # Drew Foster: a score of 6
+        for p in patients:
+            if p == uid["patient70"]:                        # disabled: no new moods
                 continue
             base = rng.randint(2, 4)
             for back in range(29, -1, -1):
                 day = (today - timedelta(days=back)).replace(hour=8, minute=30)
-                if back == 0 and i not in series and rng.random() < 0.25:
+                if (p, ts(day)[:10]) in logged:
+                    continue
+                if back == 0 and p not in series and rng.random() < 0.25:
                     continue                      # some patients have not logged today yet
                 score = base + rng.choice([-1, 0, 1])
-                if i in series and back <= 6:
-                    score = series[i][6 - back]
+                if p in series and back <= 6:
+                    score = series[p][6 - back]
                 conn.execute("INSERT INTO mood_entries(patient_id,score,comment,created_at) VALUES (?,?,?,?)",
                              (p, score, None, ts(day)))
+        set_data_day(conn, today)
+
+# ---------------------------------------------------------------- moving the demo data to today
+# Every date and time column, except date_of_birth: a birthday does not move.
+DATE_COLUMNS = [("users", "created_at"), ("users", "disabled_at"), ("mood_entries", "created_at"),
+                ("journal_entries", "created_at"), ("appointments", "created_at"),
+                ("appointments", "scheduled_time"), ("patient_notes", "created_at"), ("emails", "sent_at")]
+
+
+def set_data_day(conn, day):
+    """Save the day that the data is up to date for. It goes in PRAGMA user_version as YYYYMMDD,
+    a number SQLite keeps in the file header, so the schema does not change."""
+    conn.execute(f"PRAGMA user_version = {int(day.strftime('%Y%m%d'))}")
+
+
+def data_day(conn):
+    """The day that the data is up to date for, or None if the database has no data."""
+    n = conn.execute("PRAGMA user_version").fetchone()[0]
+    if n:
+        return datetime.strptime(str(n), "%Y%m%d")
+    # A database seeded before this was added: the seed makes moods up to the day it ran
+    last = conn.execute("SELECT MAX(date(created_at)) FROM mood_entries").fetchone()[0]
+    return datetime.strptime(last, "%Y-%m-%d") if last else None
+
+
+def move_dates(conn):
+    """Move every date forward by the days since the data was last up to date, so the demo
+    always has moods for the last 30 days and bookings around today. Changes made in the demo
+    move with the rest. Returns the number of days moved."""
+    day = data_day(conn)
+    if day is None:
+        return 0
+    days = (now().date() - day.date()).days
+    if days == 0:
+        return 0
+    with transaction(conn):
+        for table, col in DATE_COLUMNS:
+            # Change only the date part (first 10 characters) and keep the time as it is.
+            # Step 1 marks every value with "x", step 2 writes the new date. Without step 1, a booking
+            # moved onto the old slot of another booking breaks idx_no_double_booking for a moment.
+            conn.execute(f"UPDATE {table} SET {col} = 'x' || {col} WHERE {col} IS NOT NULL")
+            conn.execute(f"UPDATE {table} SET {col} = date(substr({col}, 2, 10), ?) || substr({col}, 12) "
+                         f"WHERE {col} IS NOT NULL", (f"{days:+d} days",))
+        set_data_day(conn, now())
+    return days
 
 
 # ---------------------------------------------------------------- screens: login and menu
@@ -482,7 +541,7 @@ def admin_menu(conn, admin):
         elif c == 2:
             screen_users(conn)
         elif c == 3:
-            screen_reports(conn)
+            reports.screen_reports(conn)
         else:
             heading("LOG OUT")
             print("  You have been logged out.")
@@ -528,14 +587,14 @@ def screen_allocations(conn):
         p = rows[n - 1]
         try:
             if p["account_status"] == "disabled":
-                raise Refused(f"{p['name']} is disabled. Re enable the account first.")
+                raise BusinessRuleError(f"{p['name']} is disabled. Re enable the account first.")
             if p["mname"] is None:
                 a2_allocate(conn, p)
             else:
                 a2b_reallocate(conn, p)
-        except (Refused, sqlite3.Error) as e:
-            print(f"\n  Nothing was changed. {problem_text(e)}")
-
+        except (BusinessRuleError, sqlite3.Error) as e:
+            print(f"\n  Nothing was changed. {iserror_text(e)}")
+    
 
 def a2_allocate(conn, p):
     print(f"\nALLOCATE: {p['name']} has no MHWP")
@@ -555,7 +614,7 @@ def a2b_reallocate(conn, p):
     row = conn.execute("SELECT assigned_practitioner_id AS a FROM patient_profiles WHERE patient_id=?",
                        (p["user_id"],)).fetchone()
     if row is None:
-        raise Refused("That patient no longer exists. The list may be out of date.")
+        raise BusinessRuleError("That patient no longer exists. The list may be out of date.")
     cur = row["a"]
     print(f"\nREALLOCATE: {p['name']} is with {p['mname']}")
     m = pick_mhwp(conn, exclude_id=cur)
@@ -622,8 +681,8 @@ def user_list(conn, role):
         try:
             guard_admin(u)                         # A1: never true here, kept as a safety net
             user_actions(conn, u["user_id"])
-        except (Refused, sqlite3.Error) as e:
-            print(f"\n  Nothing was changed. {problem_text(e)}")
+        except (BusinessRuleError, sqlite3.Error) as e:
+            print(f"\n  Nothing was changed. {error_text(e)}")
 
 
 def user_actions(conn, uid):
@@ -740,154 +799,23 @@ def a6_reenable(conn, uid):
     print("  Cancelled bookings are not restored.")
 
 
-# ---------------------------------------------------------------- reports (A7, A8, A8b)
-def screen_reports(conn):
-    while True:
-        heading("VIEW REPORTS")
-        print("   1  Admin summary\n   2  Mood by gender and age band\n   3  Clinic overview\n"
-              "   4  Mood trend\n   0  Back")
-        c = ask_number("Choose a report: ", 0, 4)
-        if c == 0:
-            return
-        [None, a7_summary, a8_mood_groups, a8b_overview, extras.mood_trend][c](conn)
-
-
-def a7_summary(conn):
-    mon, nxt = week_bounds()
-    heading("ADMIN SUMMARY")
-    print(f"  Week: {mon:%a %d %b} to {nxt - timedelta(days=1):%a %d %b %Y}\n")
-    print(f"  {'Role':<10}{'Active':>8}{'Disabled':>10}")
-    for role in ("admin", "practitioner", "patient"):
-        a, d = conn.execute("SELECT SUM(account_status='active'), SUM(account_status='disabled') "
-                            "FROM users WHERE role=?", (role,)).fetchone()
-        print(f"  {ROLE[role]:<10}{a or 0:>8}{d or 0:>10}")
-    un = conn.execute("""SELECT COUNT(*) FROM users u JOIN patient_profiles pp ON pp.patient_id=u.user_id
-                         WHERE u.account_status='active' AND pp.assigned_practitioner_id IS NULL""").fetchone()[0]
-    print(f"\n  Active patients without an MHWP: {un}\n")
-    rows = conn.execute("""SELECT u.name, u.account_status,
-        (SELECT COUNT(*) FROM patient_profiles pp WHERE pp.assigned_practitioner_id = u.user_id) AS patients,
-        (SELECT COUNT(*) FROM appointments a WHERE a.practitioner_id = u.user_id AND a.status='confirmed'
-            AND a.scheduled_time >= ? AND a.scheduled_time < ?) AS confirmed,
-        (SELECT COUNT(*) FROM appointments a WHERE a.practitioner_id = u.user_id AND a.status='requested'
-            AND a.scheduled_time >= ? AND a.scheduled_time < ?) AS requested
-        FROM users u WHERE u.role='practitioner' ORDER BY u.user_id""",
-                        (ts(mon), ts(nxt), ts(mon), ts(nxt))).fetchall()
-    print(f"  {'MHWP':<18}{'Status':<10}{'Patients':>9}{'Confirmed':>11}{'Requested':>11}")
-    for r in rows:
-        print(f"  {r['name']:<18}{r['account_status']:<10}{r['patients']:>9}{r['confirmed']:>11}{r['requested']:>11}")
-
-
-def age_at(dob):
-    if not isinstance(dob, str) or not dob:       # None, or NaN from pandas when no date of birth is given
-        return None
-    y, m, d = map(int, dob.split("-"))
-    today = now()
-    return today.year - y - ((today.month, today.day) < (m, d))
-
-
-def patient_30day_averages(conn):
-    """One row per active patient: their own 30 day average. Used by A8 and A8b."""
-    df = frame(conn, """SELECT m.patient_id AS pid, m.score, u.gender, u.date_of_birth AS dob
-                        FROM mood_entries m JOIN users u ON u.user_id = m.patient_id
-                        WHERE u.role='patient' AND u.account_status='active'
-                          AND m.created_at > ? AND m.created_at <= ?""",
-               [ts(now() - timedelta(days=30)), ts(now())])
-    per = df.groupby("pid").agg(avg=("score", "mean"), entries=("score", "count"),
-                                gender=("gender", "first"), dob=("dob", "first"))
-    per["age"] = per["dob"].map(age_at)
-    per["band"] = (pd.cut(per["age"], bins=[17, 24, 34, 49, 200],
-                          labels=["18 to 24", "25 to 34", "35 to 49", "50 and over"])
-                   .astype(object).fillna("not given"))
-    per["gender"] = per["gender"].map(lambda g: GENDER_LABEL.get(g, "not given"))
-    return per
-
-
-def group_table(per, col):
-    print(f"  {'Group':<20}{'Patients':>9}{'Average':>9}")
-    for key, g in per.groupby(col):
-        if len(g) < MIN_GROUP:
-            print(f"  {key:<20}{'fewer than ' + str(MIN_GROUP):>18}")
-        else:
-            print(f"  {key:<20}{len(g):>9}{g['avg'].mean():>9.2f}")
-
-
-def a8_mood_groups(conn):
-    per = patient_30day_averages(conn)
-    heading("MOOD BY GENDER AND AGE BAND")
-    print("  Last 30 days, active patients. Score 1 is best, 6 is worst.")
-    print("  Each patient counts once, using their own 30 day average.")
-    print(f"  Groups with fewer than {MIN_GROUP} patients are hidden.\n")
-    print("  By gender")
-    group_table(per, "gender")
-    print("\n  By age band")
-    group_table(per, "band")
-    print(f"\n  Based on {int(per['entries'].sum())} entries from {len(per)} patients.")
-    extras.week_group_menu(conn, per)       # extra: 7-day chart by group
-
-
-def alert_count(conn):
-    df = frame(conn, """SELECT m.patient_id AS pid, m.score FROM mood_entries m
-                        JOIN users u ON u.user_id=m.patient_id
-                        WHERE u.account_status='active' AND m.created_at > ? AND m.created_at <= ?
-                        ORDER BY m.patient_id, m.created_at""",
-               [ts(now() - timedelta(days=7)), ts(now())])
-    n = 0
-    for _, g in df.groupby("pid"):
-        s = g["score"].tolist()
-        rise = max((s[j] - s[i] for i in range(len(s)) for j in range(i + 1, len(s))), default=0)
-        if 6 in s or rise >= 3:
-            n += 1
-    return n
-
-
-def a8b_overview(conn):
-    mon, nxt = week_bounds()
-    per = patient_30day_averages(conn)
-    active = frame(conn, """SELECT u.user_id AS uid, pp.assigned_practitioner_id AS mhwp FROM users u
-                            JOIN patient_profiles pp ON pp.patient_id=u.user_id
-                            WHERE u.account_status='active'""")
-    mh = frame(conn, "SELECT user_id FROM users WHERE role='practitioner' AND account_status='active'")
-    caseload = (active.dropna(subset=["mhwp"]).groupby("mhwp").size()
-                .reindex(mh["user_id"], fill_value=0))
-    today = conn.execute("""SELECT COUNT(DISTINCT patient_id) FROM mood_entries m JOIN users u ON u.user_id=m.patient_id
-                            WHERE u.account_status='active' AND m.created_at >= ?""",
-                         (ts(now().replace(hour=0, minute=0)),)).fetchone()[0]
-    # only bookings of active MHWPs, so the numerator matches the capacity below
-    conf, req = conn.execute("""SELECT SUM(a.status='confirmed'), SUM(a.status='requested')
-                                FROM appointments a JOIN users m ON m.user_id = a.practitioner_id
-                                WHERE m.account_status='active'
-                                  AND a.scheduled_time >= ? AND a.scheduled_time < ?""",
-                             (ts(mon), ts(nxt))).fetchone()
-    capacity = len(mh) * 5 * 8                    # Monday to Friday, 8 one hour slots a day
-    heading("CLINIC OVERVIEW")
-    print(f"  Week: {mon:%a %d %b} to {nxt - timedelta(days=1):%a %d %b %Y}\n")
-    print(f"  Active patients                       {len(active)}")
-    print(f"  Active patients without an MHWP       {int(active['mhwp'].isna().sum())}")
-    print(f"  Caseload per active MHWP              "
-          f"lowest {int(caseload.min())}, average {caseload.mean():.1f}, highest {int(caseload.max())}")
-    print(f"  Logged a mood today                   {today} of {len(active)}")
-    if len(per) >= MIN_GROUP:
-        print(f"  Average mood, last 30 days            {per['avg'].mean():.2f} (1 best, 6 worst)")
-    print(f"  Patients with a mood alert, 7 days    {alert_count(conn)}")
-    print(f"  Bookings this week                    {conf or 0} confirmed, {req or 0} requested")
-    print(f"  Slot use this week                    {(conf or 0) / capacity:.0%} of {capacity} slots")
-    print("  (Alert names go to the MHWP, not to the admin.)")
-
-
 # ---------------------------------------------------------------- run
 def main():
     conn = connect(DB)
     try:
         conn.executescript(Path(SCHEMA).read_text(encoding="utf-8-sig"))   # utf-8-sig also accepts a BOM
         seed(conn)
-        while True:                               # after log out, back to the login screen
+        moved = move_dates(conn)
+        if moved:
+            print(f"  The demo data moved {moved} days forward, to today.")
+        while True:                              # after log out, back to the login screen
             admin = login(conn)
             if admin is not None:
                 admin_menu(conn, admin)
     except (KeyboardInterrupt, EOFError):         # Ctrl+C, or the end of the input: quit without an error
         print("\n  Goodbye.")
     except sqlite3.OperationalError as e:         # for example a busy database outside an action screen
-        print(f"\n  {problem_text(e)}")
+        print(f"\n  {error_text(e)}")
     finally:
         conn.close()
 
