@@ -1,10 +1,12 @@
 import sqlite3
+from datetime import datetime
 from utils import is_valid_name, is_valid_email
 
 from admin_db import (
     get_unallocated_patients,
     get_active_mhwps,
     allocate_patient,
+    get_user_details,
     get_users_for_edit,
     update_user_detail,
     get_user_statuses,
@@ -54,11 +56,56 @@ def confirm_action(prompt):
 
 # A3 - Ask for a new value and validate it
 
+GENDERS = [
+    ("female", "Female"),
+    ("male", "Male"),
+    ("non_binary", "Non-binary"),
+    ("prefer_not_to_say", "Prefer not to say")
+]
+
+
+# Check a date of birth in the format YYYY-MM-DD, the same as registration
+
+def is_valid_date_of_birth(value):
+    try:
+        born = datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return False
+
+    return datetime(1900, 1, 1) <= born <= datetime.now()
+
+
+# Show a stored value in a readable way
+
+def readable_value(field_number, value):
+    if field_number == 4:
+        return dict(GENDERS).get(value, value)
+
+    return value or "not given"
+
+
 def ask_new_value(field_number):
     print("\nPress B to return to Admin menu")
 
+    # Gender is chosen from a list
+    if field_number == 4:
+        print("\nChoose a gender:\n")
+
+        for number, gender in enumerate(GENDERS, start=1):
+            print(f"{number}. {gender[1]}")
+
+        number = choose_number("\nChoose a gender: ", len(GENDERS))
+
+        if number == 0:
+            return None
+
+        return GENDERS[number - 1][0]
+
     while True:
-        value = input("Enter new value: ").strip()
+        if field_number == 5:
+            value = input("Enter new date of birth (YYYY-MM-DD): ").strip()
+        else:
+            value = input("Enter new value: ").strip()
 
         if value.lower() == "b":
             return None
@@ -70,13 +117,20 @@ def ask_new_value(field_number):
         elif field_number == 2:
             valid = is_valid_email(value)
 
+        elif field_number == 5:
+            valid = is_valid_date_of_birth(value)
+
         else:
             valid = value == "" or is_valid_email(value)
 
         if valid:
             return value
 
-        print("Invalid value. Please try again.")
+        if field_number == 5:
+            print("Use the format YYYY-MM-DD, for example 1998-12-31. "
+                  "The year must be 1900 or later, and not in the future.")
+        else:
+            print("Invalid value. Please try again.")
 
 
 # A2a - Display patients and available MHWPs
@@ -191,7 +245,9 @@ def show_users_for_edit(connection):
 
     if selected_user[2] == "patient":
         print("3. Emergency contact email")
-        maximum = 3
+        print("4. Gender")
+        print("5. Date of birth")
+        maximum = 5
     else:
         maximum = 2
 
@@ -204,10 +260,18 @@ def show_users_for_edit(connection):
         print("Editing cancelled.")
         return
 
-    fields = ["Name", "Email", "Emergency contact email"]
+    fields = [
+        "Name", "Email", "Emergency contact email",
+        "Gender", "Date of birth"
+    ]
     selected_field = fields[field_number - 1]
 
+    # Keep the old value, so that the result message can show the change
+    details = get_user_details(connection, selected_user[0])
+    old_value = details[field_number - 1]
+
     print(f"\nSelected field: {selected_field}")
+    print(f"Current value: {readable_value(field_number, old_value)}")
 
 
     # Step 7 - Ask for a new, valid value
@@ -233,7 +297,11 @@ def show_users_for_edit(connection):
         return
 
     if success:
-        print(f"\nSuccessfully updated {selected_field} for {selected_user[1]}.")
+        print(
+            f"\nSuccessfully updated {selected_field} for {selected_user[1]}: "
+            f"{readable_value(field_number, old_value)} -> "
+            f"{readable_value(field_number, new_value)}."
+        )
     else:
         print("Update failed. Please check that the account is active.")
 
