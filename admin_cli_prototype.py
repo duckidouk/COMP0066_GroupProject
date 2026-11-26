@@ -420,8 +420,7 @@ def seed(conn):
     
     if conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]:
         return                                    
-    import sample_data as team                    # the team's sample data (sample_data.py)
-    rng = random.Random(7)
+    import sample_data as team
     today = now()
     shift = timedelta(days=(today.date() - TEAM_DAY.date()).days)
 
