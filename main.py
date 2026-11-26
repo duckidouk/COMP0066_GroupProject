@@ -3,6 +3,7 @@ from contextlib import closing
 
 from auth import login, register
 from mhwp_menu import mhwp_menu
+from admin_menu import admin_menu
 from mood import ensure_daily_mood_entry
 from patient_menu import patient_menu
 
@@ -21,7 +22,8 @@ def run_user_menu(connection, user):
     elif user["role"] == "practitioner":
         mhwp_menu(connection, user)
     elif user["role"] == "admin":
-        print('admin not implemented yet')
+        admin_menu(connection, user["user_id"])
+
 
 
 def main():
