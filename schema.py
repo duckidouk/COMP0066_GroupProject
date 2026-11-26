@@ -13,7 +13,7 @@ conn.executescript("""
         username       TEXT NOT NULL UNIQUE, 
         password       TEXT NOT NULL DEFAULT '', 
         name           TEXT NOT NULL, 
-        email          TEXT NOT NULL, 
+        email          TEXT NOT NULL UNIQUE, 
         role           TEXT NOT NULL CHECK (role IN ('admin', 'practitioner', 'patient')), 
         account_status TEXT NOT NULL DEFAULT 'active' 
                     CHECK (account_status IN ('active', 'disabled')), 
