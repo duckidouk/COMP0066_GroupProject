@@ -2,6 +2,8 @@ import sqlite3
 from datetime import datetime, time, timedelta
 
 DATABASE_PATH = "therapy_link.db"
+SAMPLE_GENDER = "prefer_not_to_say"
+SAMPLE_DATE_OF_BIRTH = "2000-01-01"
 
 
 SAMPLE_USERS = [
@@ -544,13 +546,26 @@ def upcoming_sample_appointments(now):
 def seed_sample_data():
     with sqlite3.connect(DATABASE_PATH) as connection:
         connection.execute("PRAGMA foreign_keys = ON")
+        sample_users = [
+            (
+                username,
+                password,
+                name,
+                email,
+                SAMPLE_GENDER,
+                SAMPLE_DATE_OF_BIRTH,
+                role,
+                created_at,
+            )
+            for username, password, name, email, role, created_at in SAMPLE_USERS
+        ]
         connection.executemany(
             """
             INSERT OR IGNORE INTO users
-                (username, password, name, email, role, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+                (username, password, name, email, gender, date_of_birth, role, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            SAMPLE_USERS,
+            sample_users,
         )
 
         user_ids = {
