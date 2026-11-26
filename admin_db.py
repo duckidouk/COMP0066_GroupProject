@@ -1,5 +1,6 @@
 from datetime import date, timedelta, datetime
 
+
 # A2a - Allocate an unallocated patient to an MHWP
 
 def get_unallocated_patients(connection):
@@ -140,6 +141,19 @@ def update_user_detail(connection, user_id, field_number, new_value):
             WHERE patient_id = ?
             """,
             (new_value or None, user_id)
+        )
+
+    # Gender and date of birth can be edited for patients only
+    elif field_number == 4 and user[0] == "patient":
+        result = connection.execute(
+            "UPDATE users SET gender = ? WHERE user_id = ?",
+            (new_value, user_id)
+        )
+
+    elif field_number == 5 and user[0] == "patient":
+        result = connection.execute(
+            "UPDATE users SET date_of_birth = ? WHERE user_id = ?",
+            (new_value, user_id)
         )
 
     else:
@@ -488,3 +502,17 @@ def get_weekly_booking_totals(connection):
     ).fetchall()
 
 
+# A3 - Get the details that the Admin can edit, to show the old value
+
+def get_user_details(connection, user_id):
+    return connection.execute(
+        """
+        SELECT u.name, u.email, p.emergency_contact_email,
+               u.gender, u.date_of_birth
+        FROM users AS u
+        LEFT JOIN patient_profiles AS p
+            ON u.user_id = p.patient_id
+        WHERE u.user_id = ?
+        """,
+        (user_id,)
+    ).fetchone()
