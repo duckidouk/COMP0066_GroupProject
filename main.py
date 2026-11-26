@@ -1,7 +1,7 @@
-import getpass
 import sqlite3
 from contextlib import closing
 
+from auth import login, register
 from mhwp_menu import mhwp_menu
 from mood import ensure_daily_mood_entry
 from patient_menu import patient_menu
@@ -10,41 +10,18 @@ DATABASE_PATH = "therapy_link.db"
 #REMEMBER TO ENTER THE SMTP TOKEN TO ENSURE THAT YOU CAN SEND THE EMAIL TO THE PATIENT AND RECEIPIENT
 
 
-def login(connection):
-    print("================================\n"
-      "             LOGIN\n"
-      "================================")
-    print("Enter 'q' to quit.\n")
+def run_user_menu(connection, user):
+    print(f"\nWelcome, {user['name']}! You are logged in as {user['role']}.\n")
 
-    while True:
-        username = input("Username: ").strip()
-
-        if username.lower() == "q":
-            return None
-        if not username:
-            print("Username cannot be empty.")
-            continue
-
-        user = connection.execute(
-            """
-            SELECT user_id, username, password, name, role, account_status
-            FROM users
-            WHERE username = ?
-            LIMIT 1;
-            """,
-            (username,),
-        ).fetchone()
-
-        if user is None:
-            print(f"\nNo account found for \"{username}\". Please try again.\n")
-            continue
-
-        password = getpass.getpass("Password: ")
-        if password != user["password"]:
-            print("Incorrect password.")
-            continue
-
-        return user
+    if user["account_status"] == "disabled":
+        print("This account is disabled; application features are unavailable.")
+    elif user["role"] == "patient":
+        ensure_daily_mood_entry(connection, user["user_id"])
+        patient_menu(connection, user["user_id"])
+    elif user["role"] == "practitioner":
+        mhwp_menu(connection, user)
+    elif user["role"] == "admin":
+        print('admin not implemented yet')
 
 
 def main():
@@ -52,21 +29,30 @@ def main():
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
 
-        user = login(connection)
+        while True:
+            print("================================\n"
+                  "     WELCOME TO NHS PORTAL     \n"
+                  "================================\n\n"
+                  "1. Login\n"
+                  "2. Register\n"
+                  "3. Quit\n")
+            while True:
+                choice = input("Choose an option (1-3): ").strip()
+                if choice in {"1", "2", "3"}:
+                    break
+                print("\nPlease choose 1, 2, or 3.\n")
 
-        if user is None:
-            print("Login cancelled.")
-            return
-
-        print(f"\nWelcome, {user['name']}! You are logged in as {user['role']}.\n")
-
-        if user["account_status"] == "disabled":
-            print("This account is disabled; application features are unavailable.")
-        elif user["role"] == "patient":
-            ensure_daily_mood_entry(connection, user["user_id"])
-            patient_menu(connection, user["user_id"])
-        elif user["role"] == "practitioner":
-            mhwp_menu(connection, user)
+            if choice == "1":
+                user = login(connection)
+                if user is not None:
+                    run_user_menu(connection, user)
+            elif choice == "2":
+                user = register(connection)
+                if user is not None:
+                    run_user_menu(connection, user)
+            elif choice == "3":
+                print("Goodbye.")
+                return
 
 
 if __name__ == "__main__":
