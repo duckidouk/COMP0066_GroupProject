@@ -1,7 +1,11 @@
 import sqlite3 
 import os
 
-conn = sqlite3.connect("therapy_link.db")
+DATABASE_PATH = "therapy_link.db"
+if os.path.exists(DATABASE_PATH):
+    os.remove(DATABASE_PATH)
+
+conn = sqlite3.connect(DATABASE_PATH)
 cursor = conn.cursor()
 
 conn.execute("PRAGMA foreign_keys = ON;") 
@@ -13,7 +17,16 @@ conn.executescript("""
         username       TEXT NOT NULL UNIQUE, 
         password       TEXT NOT NULL DEFAULT '', 
         name           TEXT NOT NULL, 
-        email          TEXT NOT NULL, 
+        email          TEXT NOT NULL UNIQUE, 
+        gender         TEXT NOT NULL CHECK (
+            gender IN ('male', 'female', 'non_binary', 'prefer_not_to_say')
+        ), 
+        date_of_birth  TEXT NOT NULL CHECK (
+            date_of_birth GLOB '????-??-??'
+            AND date_of_birth NOT GLOB '*[^0-9-]*'
+            AND date(date_of_birth, '+0 days') IS NOT NULL
+            AND date(date_of_birth, '+0 days') = date_of_birth
+        ), 
         role           TEXT NOT NULL CHECK (role IN ('admin', 'practitioner', 'patient')), 
         account_status TEXT NOT NULL DEFAULT 'active' 
                     CHECK (account_status IN ('active', 'disabled')), 
@@ -146,6 +159,5 @@ conn.executescript("""
 
 """)
 
+conn.commit()
 conn.close()
-
-

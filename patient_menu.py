@@ -128,6 +128,18 @@ def edit_personal_details(connection: sqlite3.Connection, patient_id: int) -> No
                 )
                 if value is None:
                     continue
+                email_exists = connection.execute(
+                    """
+                    SELECT 1
+                    FROM users
+                    WHERE email = ? COLLATE NOCASE AND user_id != ?
+                    LIMIT 1
+                    """,
+                    (value, patient_id),
+                ).fetchone()
+                if email_exists is not None:
+                    print("That email address is already registered.")
+                    continue
                 connection.execute(
                     "UPDATE users SET email = ? WHERE user_id = ?",
                     (value, patient_id),
