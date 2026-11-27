@@ -4,6 +4,7 @@ from utils import is_valid_name, is_valid_email
 from admin_reports import screen_reports
 
 from admin_db import (
+    get_patients_for_allocation_menu,
     get_unallocated_patients,
     get_active_mhwps,
     allocate_patient,
@@ -39,7 +40,6 @@ def choose_number(prompt, maximum):
 
 # Ask the Admin to confirm an action
 
-
 def confirm_action(prompt):
     print("\nPress B to return to Admin menu")
 
@@ -64,8 +64,6 @@ GENDERS = [
     ("prefer_not_to_say", "Prefer not to say")
 ]
 
-
-
 def is_valid_date_of_birth(value):
     try:
         born = datetime.strptime(value, "%Y-%m-%d")
@@ -73,7 +71,6 @@ def is_valid_date_of_birth(value):
         return False
 
     return datetime(1900, 1, 1) <= born <= datetime.now()
-
 
 
 def readable_value(field_number, value):
@@ -421,9 +418,6 @@ def show_disable_user(connection):
         print("Unable to disable this user.")
 
 
-
-
-
 def print_table(headers, rows):
     if not rows:
         print("None")
@@ -457,8 +451,8 @@ def print_table(headers, rows):
         print(format_row(row))
 
 
-
 def show_allocation_list(patients):
+
     # Step 4 - Display patient allocations
     print("\nALLOCATIONS\n")
 
@@ -586,44 +580,168 @@ def show_admin_summary(connection):
         show_allocation_list(patients)
 
 
+# Display patients or practitioners, 10 per page
+def show_users_by_role(connection, role):
+    users = get_users_for_edit(connection)
+
+    filtered_users = [
+        user for user in users
+        if user[2] == role
+    ]
+
+    if not filtered_users:
+        print("No users found.")
+        return
+
+    page_size = 10
+    page = 0
+
+    total_pages = (len(filtered_users) + page_size - 1) // page_size
+
+    while True:
+        start = page * page_size
+        end = start + page_size
+        current_users = filtered_users[start:end]
+
+        print("\n================================")
+        print(f"       {role.upper()}S")
+        print("================================")
+        print(f"Page {page + 1} of {total_pages}\n")
+
+        print(f"{'No':<5}{'Name':<25}{'Status'}")
+
+        for number, user in enumerate(current_users, start=start + 1):
+            print(f"{number:<5}{user[1]:<25}{user[3]}")
+
+        print("\nN. Next page")
+        print("P. Previous page")
+        print("\nPress B to go back\n")
+
+        choice = input("Choose a user number or N/P: ").strip().lower()
+
+        if choice == "n":
+            if page < total_pages - 1:
+                page += 1
+            else:
+                print("You are already on the last page.")
+
+        elif choice == "p":
+            if page > 0:
+                page -= 1
+            else:
+                print("You are already on the first page.")
+
+        elif choice == "b":
+            return
+
+        else:
+            print("Please enter N, P or B.")
 
 
-# Display admin menu
+# Display all patients and their allocated MHWPs
+def show_allocation_menu(connection):
+    patients = get_patients_for_allocation_menu(connection)
 
+    if not patients:
+        print("No patients found.")
+        return
+
+    page_size = 10
+    page = 0
+    total_pages = (len(patients) + page_size - 1) // page_size
+
+    while True:
+        start = page * page_size
+        current_patients = patients[start:start + page_size]
+
+        print("\n================================")
+        print("       MANAGE ALLOCATIONS")
+        print("================================")
+        print(f"Page {page + 1} of {total_pages}\n")
+
+        print(f"{'No':<5}{'Patient':<25}{'Status':<12}{'MHWP'}")
+
+        for number, patient in enumerate(current_patients, start=start + 1):
+            mhwp = patient[3] or "None"
+            print(f"{number:<5}{patient[1]:<25}{patient[2]:<12}{mhwp}")
+
+        print("\nN. Next page")
+        print("P. Previous page")
+        print("\nPress B to go back\n")
+
+        choice = input("Choose a patient number or N/P: ").strip().lower()
+
+        if choice == "n":
+            if page < total_pages - 1:
+                page += 1
+            else:
+                print("Already on the last page.")
+
+        elif choice == "p":
+            if page > 0:
+                page -= 1
+            else:
+                print("Already on the first page.")
+
+        elif choice == "b":
+            return
+
+        else:
+            print("Please enter N, P or B.")
+
+
+
+# Display the main Admin menu
 def admin_menu(connection, admin_id):
     while True:
         print(
             "\n================================\n"
             "          ADMIN MENU\n"
             "================================\n"
-            "1. Allocate patient\n"
-            "2. Edit user details\n"
-            "3. Delete user\n"
-            "4. Disable user\n"
-            "5. View reports\n"
-            "6. Log out\n"
+            "1. Manage Users\n"
+            "2. Manage Allocations\n"
+            "3. View Reports\n"
+            "4. Log Out\n"
         )
 
-        choice = input("Choose an option (1-6): ").strip()
+        choice = input("Choose an option (1-4): ").strip()
 
         if choice == "1":
-            show_unallocated_patients(connection)
+            while True:
+                print(
+                    "\n================================\n"
+                    "          MANAGE USERS\n"
+                    "================================\n"
+                    "1. Patients\n"
+                    "2. Practitioners / MHWPs\n"
+                )
+
+
+                print("\nPress B to go back\n")
+                action = input("Choose an option (1-2): ").strip().lower()
+
+                if action == "1":
+                    show_users_by_role(connection, "patient")
+
+                elif action == "2":
+                    show_users_by_role(connection, "practitioner")
+
+                elif action == "b":
+                    break
+
+                else:
+                    print("Please enter 1, 2 or B.")
+
 
         elif choice == "2":
-            show_users_for_edit(connection)
+            show_allocation_menu(connection)
 
         elif choice == "3":
-            show_delete_user(connection)
-
-        elif choice == "4":
-            show_disable_user(connection)
-
-        elif choice == "5":
             screen_reports(connection)
 
-        elif choice == "6":
+        elif choice == "4":
             print("You have been logged out.")
             return
 
         else:
-            print("Please enter a number from 1 to 6.")
+            print("Please enter a number from 1 to 4.")
