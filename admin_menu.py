@@ -1,6 +1,7 @@
 import sqlite3
 from datetime import datetime
 from utils import is_valid_name, is_valid_email
+from admin_reports import screen_reports
 
 from admin_db import (
     get_unallocated_patients,
@@ -64,7 +65,6 @@ GENDERS = [
 ]
 
 
-# Check a date of birth in the format YYYY-MM-DD, the same as registration
 
 def is_valid_date_of_birth(value):
     try:
@@ -75,7 +75,6 @@ def is_valid_date_of_birth(value):
     return datetime(1900, 1, 1) <= born <= datetime.now()
 
 
-# Show a stored value in a readable way
 
 def readable_value(field_number, value):
     if field_number == 4:
@@ -87,7 +86,6 @@ def readable_value(field_number, value):
 def ask_new_value(field_number):
     print("\nPress B to return to Admin menu")
 
-    # Gender is chosen from a list
     if field_number == 4:
         print("\nChoose a gender:\n")
 
@@ -266,7 +264,6 @@ def show_users_for_edit(connection):
     ]
     selected_field = fields[field_number - 1]
 
-    # Keep the old value, so that the result message can show the change
     details = get_user_details(connection, selected_user[0])
     old_value = details[field_number - 1]
 
@@ -426,6 +423,65 @@ def show_disable_user(connection):
 
 
 
+
+def print_table(headers, rows):
+    if not rows:
+        print("None")
+        return
+
+    widths = [len(header) for header in headers]
+
+    for row in rows:
+        for index, value in enumerate(row):
+            widths[index] = max(widths[index], len(str(value)))
+
+    is_number = [isinstance(value, int) for value in rows[0]]
+
+    def format_row(row):
+        cells = []
+
+        for index, value in enumerate(row):
+            text = str(value)
+
+            if is_number[index]:
+                cells.append(text.rjust(widths[index]))
+            else:
+                cells.append(text.ljust(widths[index]))
+
+        return ("  " + "   ".join(cells)).rstrip()
+
+    print(format_row(headers))
+    print("  " + "---".join("-" * width for width in widths))
+
+    for row in rows:
+        print(format_row(row))
+
+
+
+def show_allocation_list(patients):
+    # Step 4 - Display patient allocations
+    print("\nALLOCATIONS\n")
+
+    allocated = [
+        (patient[0], patient[1])
+        for patient in patients
+        if patient[1] is not None
+    ]
+
+    print_table(["Patient", "MHWP"], allocated)
+
+    # Step 5 - Display unallocated patients
+    print("\nUNALLOCATED PATIENTS\n")
+
+    unallocated = [
+        (patient[0], "disabled" if patient[2] == "disabled" else "active")
+        for patient in patients
+        if patient[1] is None
+    ]
+
+    print_table(["Patient", "Status"], unallocated)
+
+
 # A7 - Display the basic Admin summary
 
 def show_admin_summary(connection):
@@ -436,6 +492,8 @@ def show_admin_summary(connection):
     print("================================")
 
     print("\nUSERS\n")
+
+    user_rows = []
 
     for role in ["admin", "practitioner", "patient"]:
         total = 0
@@ -448,59 +506,33 @@ def show_admin_summary(connection):
                 if user[1] == "disabled":
                     disabled += 1
 
-        print(f"{role}: {total} total, {disabled} disabled")
+        user_rows.append((role, total, disabled))
+
+    print_table(["Role", "Total", "Disabled"], user_rows)
 
 
-    # Step 2 - Show number of patients per MHWP
-    mhwps = get_mhwp_patient_counts(connection)
-
-    print("\nMHWPs\n")
-
-    for mhwp in mhwps:
-        print(f"{mhwp[0]}: {mhwp[1]} patient(s)")
-
-
-    # Step 3 - Display weekly appointments per MHWP
-    bookings = get_mhwp_weekly_bookings(connection)
-
-    print("\nBOOKINGS THIS WEEK BY MHWP\n")
-
-    for booking in bookings:
-        print(f"{booking[0]}: {booking[1]} confirmed, {booking[2]} requested")
-
-
-    # Step 4 - Display patient allocations
     patients = get_patient_allocations(connection)
 
-    print("\nALLOCATIONS\n")
-
-    found = False
-
-    for patient in patients:
-        if patient[1] is not None:
-            print(f"{patient[0]} -> {patient[1]}")
-            found = True
-
-    if not found:
-        print("None")
-
-    # Step 5 - Display unallocated patients
-    print("\nUNALLOCATED PATIENTS\n")
-
-    found = False
+    unallocated = 0
+    unallocated_disabled = 0
 
     for patient in patients:
         if patient[1] is None:
-            name = patient[0]
+            unallocated += 1
 
             if patient[2] == "disabled":
-                name += " (disabled)"
+                unallocated_disabled += 1
 
-            print(name)
-            found = True
+    allocation_rows = [
+        ("Allocated", len(patients) - unallocated),
+        ("Unallocated", unallocated)
+    ]
 
-    if not found:
-        print("None")
+    if unallocated_disabled:
+        allocation_rows.append(("  of which disabled", unallocated_disabled))
+
+    print("\nPATIENT ALLOCATIONS\n")
+    print_table(["Patients", "Count"], allocation_rows)
 
 
     # Step 6 - Show total weekly bookings by status
@@ -520,14 +552,38 @@ def show_admin_summary(connection):
             totals[status] = count
 
     print("\nBOOKINGS THIS WEEK BY STATUS\n")
-    print(f"Requested: {totals['requested']}")
-    print(f"Confirmed: {totals['confirmed']}")
-    print(f"Cancelled: {totals['cancelled']}")
+    print_table(
+        ["Status", "Bookings"],
+        [
+            ("Requested", totals["requested"]),
+            ("Confirmed", totals["confirmed"]),
+            ("Cancelled", totals["cancelled"])
+        ]
+    )
 
 
+    # Step 2 - Show number of patients per MHWP
+    mhwps = get_mhwp_patient_counts(connection)
 
-   
+    print("\nPATIENTS PER MHWP\n")
+    print_table(
+        ["MHWP", "Patients"],
+        [(mhwp[0], mhwp[1]) for mhwp in mhwps]
+    )
 
+
+    # Step 3 - Display weekly appointments per MHWP
+    bookings = get_mhwp_weekly_bookings(connection)
+
+    print("\nBOOKINGS THIS WEEK BY MHWP\n")
+    print_table(
+        ["MHWP", "Confirmed", "Requested", "Cancelled"],
+        [(booking[0], booking[1], booking[2], booking[3]) for booking in bookings]
+    )
+
+
+    if confirm_action("\nShow the full allocation list? (y/n): "):
+        show_allocation_list(patients)
 
 
 
@@ -544,7 +600,7 @@ def admin_menu(connection, admin_id):
             "2. Edit user details\n"
             "3. Delete user\n"
             "4. Disable user\n"
-            "5. Admin summary\n"
+            "5. View reports\n"
             "6. Log out\n"
         )
 
@@ -563,8 +619,7 @@ def admin_menu(connection, admin_id):
             show_disable_user(connection)
 
         elif choice == "5":
-            show_admin_summary(connection)
-
+            screen_reports(connection)
 
         elif choice == "6":
             print("You have been logged out.")
