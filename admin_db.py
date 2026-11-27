@@ -469,7 +469,8 @@ def get_mhwp_weekly_bookings(connection):
         """
         SELECT u.name,
                COUNT(CASE WHEN a.status = 'confirmed' THEN 1 END),
-               COUNT(CASE WHEN a.status = 'requested' THEN 1 END)
+               COUNT(CASE WHEN a.status = 'requested' THEN 1 END),
+               COUNT(CASE WHEN a.status = 'cancelled' THEN 1 END)
         FROM users AS u
         LEFT JOIN appointments AS a
             ON u.user_id = a.practitioner_id
