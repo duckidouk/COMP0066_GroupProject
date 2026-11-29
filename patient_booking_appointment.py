@@ -167,10 +167,9 @@ def show_month(connection, practitioner_id, patient_id, year, month, first_day, 
         """,
         (practitioner_id, month_start.isoformat(), month_end.isoformat()),
     ).fetchall()
-    busy_days, my_days = set(), set() #USING A SET HERE SO WE DONT GET ANY DUPLICATES IN THE DAYS/TIMINGS
+    my_days = set() #USING A SET HERE SO WE DONT GET ANY DUPLICATES IN THE DAYS/TIMINGS
     for row in rows:
         day = datetime.datetime.fromisoformat(row["scheduled_time"]).day
-        busy_days.add(day)
         if row["patient_id"] == patient_id:
             my_days.add(day)
 
@@ -188,10 +187,10 @@ def show_month(connection, practitioner_id, patient_id, year, month, first_day, 
             elif not (first_day <= datetime.date(year, month, day) <= last_day):
                 line += " .  "                            
             else:
-                mark = "+" if day in my_days else ("*" if day in busy_days else " ")
+                mark = "*" if day in my_days else " "
                 line += f"{day:>2}{mark} "
         print(line)
-    print("* = has bookings   + = includes your booking   . = not in your range") #PRINTING THE KEY FOR THE USER TO UNDERSTAND
+    print("* = includes your booking   . = not in your range") #PRINTING THE KEY FOR THE USER TO UNDERSTAND
 
 #ABOVE WAS TO SHOW THE CALENDAR (ONLY FOR AESTHETICS AND TO SHOW A CALENDAR)
 #THE ACTUAL BOOKING OF APPOINTMENTS IS DONE USING THE DISPLAY_AVAILABLE_SLOTS FUNCTION
@@ -425,12 +424,12 @@ def booking_summary_flow(connection, patient_id):
 
 #----------------- Running the Query / Testing ---------------------------------------------
 
-#with closing(sqlite3.connect(DATABASE_PATH)) as connection:
+#ith closing(sqlite3.connect(DATABASE_PATH)) as connection:
     #connection.row_factory = sqlite3.Row  # lets you use row["column_name"]
     #print(display_calendar(connection, 4))
     #(display_available_slots(connection,"mhwp1","2",date.today()+datetime.timedelta(1),date.today()+datetime.timedelta(2)))
     #booking_flow(connection,4) 
-    #appointment_menu(connection,4)
+    #appointment_menu(connection,1)
     #booking_summary_flow(connection,4) 
     #user = connection.execute("SELECT * FROM users WHERE user_id = ?", (4,)).fetchone()
     #patient_menu(connection,user)

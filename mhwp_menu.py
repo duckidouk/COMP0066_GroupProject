@@ -2,6 +2,7 @@
 import sqlite3
 import datetime
 from patient_booking_appointment import user_confirmation
+from sending_emails import send_out_email
 
 DATABASE_PATH = "therapy_link.db"
 
@@ -169,25 +170,6 @@ class mhwp:
             )
             if cursor.rowcount == 0:
                 return False
-            appointment = connection.execute(
-                "SELECT patient_id, scheduled_time FROM appointments WHERE appointment_id = ?",
-                (appointment_id,),
-            ).fetchone()
-            when = datetime.datetime.fromisoformat(appointment["scheduled_time"])
-            sent_at = datetime.datetime.now().isoformat(timespec="seconds")
-            for user_id in (appointment["patient_id"], self.practitioner_id):
-                user = connection.execute(
-                    "SELECT email FROM users WHERE user_id = ?", (user_id,)
-                ).fetchone()
-                connection.execute(
-                    """
-                    INSERT INTO emails (to_user_id, to_address, subject, body, sent_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (user_id, user["email"], "Appointment cancelled",
-                    f"The appointment on {when:%A %d %B} at {when:%H:%M} has been cancelled.",
-                    sent_at),
-                )
         return True
 
     def confirm_appointment(self, appointment_id):
@@ -203,25 +185,6 @@ class mhwp:
             )
             if cursor.rowcount == 0:
                 return False
-            appointment = connection.execute(
-                "SELECT patient_id, scheduled_time FROM appointments WHERE appointment_id = ?",
-                (appointment_id,),
-            ).fetchone()
-            when = datetime.datetime.fromisoformat(appointment["scheduled_time"])
-            sent_at = datetime.datetime.now().isoformat(timespec="seconds")
-            for user_id in (appointment["patient_id"], self.practitioner_id):
-                user = connection.execute(
-                    "SELECT email FROM users WHERE user_id = ?", (user_id,)
-                ).fetchone()
-                connection.execute(
-                    """
-                    INSERT INTO emails (to_user_id, to_address, subject, body, sent_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (user_id, user["email"], "Appointment cancelled",
-                    f"The appointment on {when:%A %d %B} at {when:%H:%M} has been cancelled.",
-                    sent_at),
-                )
         return True
 
 
@@ -285,9 +248,11 @@ class mhwp:
             if action == "confirm":
                 updated = self.confirm_appointment(appointment_id)
                 new_status = "confirmed"
+                send_out_email(self.connection, appointment_id, 'confirmation')
             else:
                 updated = self.cancel_appointment(appointment_id)
                 new_status = "cancelled"
+                send_out_email(self.connection, appointment_id, 'cancellation')
 
             if updated:
                 print(f"Appointment {new_status}.")
