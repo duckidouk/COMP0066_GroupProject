@@ -1,12 +1,8 @@
 ## Set up the local database
 
-From the root directory, run these commands to create the database tables and
-populate them with sample data:
+Running main.py will initialize the database and run sample_data.py if no database exists.
 
-```
-python3 schema.py
-python3 sample_data.py
-```
+To fully reset the database and add fresh sample data, simply delete `therapy_link.db` and then run `main.py`
 
 Can confirm the seed was successful by running:
 
