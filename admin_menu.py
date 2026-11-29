@@ -196,35 +196,13 @@ def show_unallocated_patients(connection):
 
 
 # A3 - Display patients and MHWPs whose details can be managed
-
-def show_users_for_edit(connection):
-    users = get_users_for_edit(connection)
-
+def show_users_for_edit(connection, selected_user):
     print("\n================================")
     print("        EDIT USER DETAILS")
     print("================================")
 
-    if not users:
-        print("No patients or MHWPs found.")
-        return
+    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
 
-    print("\nRegistered users:\n")
-
-    # Step 1 - Display all users
-    for number, user in enumerate(users, start=1):
-        print(f"{number}. {user[1]} ({user[2]}, {user[3]})")
-
-    # Step 2 - Let the Admin choose a user
-    user_number = choose_number(
-        "\nChoose a user: ", len(users)
-    )
-
-    if user_number == 0:
-        print("Returning to Admin menu.")
-        return
-
-    # Step 3 - Retrieve the selected user
-    selected_user = users[user_number - 1]
 
     # Step 4 - Check whether the account is disabled
     if selected_user[3] == "disabled":
@@ -275,8 +253,6 @@ def show_users_for_edit(connection):
         print("Editing cancelled. No changes saved.")
         return
 
-
-
     # Step 8 - Save the new value
     try:
         success = update_user_detail(
@@ -303,31 +279,13 @@ def show_users_for_edit(connection):
 
 # A4 - Display the Delete User workflow
 
-def show_delete_user(connection):
-    users = get_users_for_edit(connection)
 
+def show_delete_user(connection, selected_user):
     print("\n================================")
     print("           DELETE USER")
     print("================================")
 
-    if not users:
-        print("No patients or MHWPs found.")
-        return
-
-    # Step 1 - Display users
-    for number, user in enumerate(users, start=1):
-        print(f"{number}. {user[1]} ({user[2]}, {user[3]})")
-
-    # Step 2 - Select a user
-    user_number = choose_number(
-        "\nChoose a user: ", len(users)
-    )
-
-    if user_number == 0:
-        print("Deletion cancelled.")
-        return
-
-    selected_user = users[user_number - 1]
+    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
 
     # Step 3 - Show the consequences
     bookings, patients = get_disable_impact(
@@ -360,35 +318,18 @@ def show_delete_user(connection):
 
     if success:
         print(f"Successfully deleted {selected_user[1]}.")
+        return True
     else:
         print("Unable to delete this user.")
 
 
-# A5 - Disable User workflow
-
-def show_disable_user(connection):
-    users = get_users_for_disable(connection)
-
+# A5 - Disable the selected user
+def show_disable_user(connection, selected_user):
     print("\n================================")
     print("          DISABLE USER")
     print("================================")
 
-    if not users:
-        print("No active patients or MHWPs found.")
-        return
-
-    for number, user in enumerate(users, start=1):
-        print(f"{number}. {user[1]} ({user[2]})")
-
-    user_number = choose_number(
-        "\nChoose a user: ", len(users)
-    )
-
-    if user_number == 0:
-        print("Action cancelled.")
-        return
-
-    selected_user = users[user_number - 1]
+    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
 
 
     # Show consequences before confirmation
@@ -410,12 +351,19 @@ def show_disable_user(connection):
         print("Action cancelled. No changes saved.")
         return
 
-    success = disable_user(connection, selected_user[0])
+    try:
+        success = disable_user(connection, selected_user[0])
+    except (sqlite3.Error, ValueError) as error:
+        print(f"Unable to disable this user: {error}")
+        return False
 
     if success:
         print(f"Successfully disabled {selected_user[1]}.")
+        return True
     else:
         print("Unable to disable this user.")
+        return False
+
 
 
 def print_table(headers, rows):
@@ -631,11 +579,65 @@ def show_users_by_role(connection, role):
             else:
                 print("You are already on the first page.")
 
+
         elif choice == "b":
             return
 
+        elif choice.isdigit():
+            number = int(choice)
+
+            if start + 1 <= number <= start + len(current_users):
+                selected_user = filtered_users[number - 1]
+
+                print("\n================================")
+                print(f"       {selected_user[1]}")
+                print("================================")
+                print(f"Role: {selected_user[2]}")
+                print(f"Status: {selected_user[3]}")
+
+
+                while True:
+                    print("\n1. Edit details")
+                    print("2. Delete user")
+
+                    if selected_user[3] == "active":
+                        print("3. Disable user")
+                    else:
+                        print("3. Re-enable user")
+
+                    print("\nPress B to go back\n")
+
+                    action = input("Choose an option (1-3): ").strip().lower()
+
+                    if action == "b":
+                        break
+
+                    elif action == "1":
+                        show_users_for_edit(connection, selected_user)
+
+
+                    elif action == "2":
+                        if show_delete_user(connection, selected_user):
+                            return
+
+
+                    elif action == "3":
+                        if selected_user[3] == "active":
+                            if show_disable_user(connection, selected_user):
+                                return
+                        else:
+                            print("Re-enable is not connected yet.")
+
+                    else:
+                        print("Please enter 1, 2, 3 or B.")
+
+
+            else:
+                print("Please choose a number shown on this page.")
+
         else:
-            print("Please enter N, P or B.")
+            print("Please enter a user number, N, P or B.")
+
 
 
 # Display all patients and their allocated MHWPs
