@@ -1,7 +1,19 @@
 from datetime import date, timedelta, datetime
 
-
 # A2a - Allocate an unallocated patient to an MHWP
+
+# Get all patients and their current MHWP
+def get_patients_for_allocation_menu(connection):
+    return connection.execute("""
+        SELECT u.user_id, u.name, u.account_status, m.name
+        FROM users AS u
+        JOIN patient_profiles AS p
+            ON u.user_id = p.patient_id
+        LEFT JOIN users AS m
+            ON p.assigned_practitioner_id = m.user_id
+        WHERE u.role = 'patient'
+        ORDER BY u.name
+    """).fetchall()
 
 def get_unallocated_patients(connection):
     return connection.execute(
