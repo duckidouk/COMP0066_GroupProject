@@ -1,6 +1,16 @@
 from datetime import datetime, timedelta
 
 ROLE = {"admin": "Admin", "practitioner": "MHWP", "patient": "Patient"}
+GENDER_LABEL = {
+    "female": "Female",
+    "male": "Male",
+    "non_binary": "Non-binary",
+    "prefer_not_to_say": "Prefer not to say",
+}
+GENDER_ORDER = ["Female", "Male", "Non-binary", "Prefer not to say"]
+BAND_ORDER = ["18-24", "25-34", "35-49", "50+"]
+MIN_GROUP = 3  # a group with fewer patients than this is hidden
+TREND_STEP = 0.3  # a change smaller than this in mood points shows "Stable"
 WIDTH = 63
 SLOTS_PER_MHWP = 5 * 8  # 5 days a week, 8 slots a day
 
@@ -74,11 +84,12 @@ def screen_reports(conn):
         heading("VIEW REPORTS")
         print("  1. Clinic overview         Accounts, allocation, bookings & alerts")
         print("  2. MHWP workload           Patients & weekly bookings per MHWP")
+        print("  3. Mood by gender & age    14-day comparison by group")
         print("\n  [B] Back to Admin menu\n")
-        choice = ask_choice("Select a report [1-2], or Press [B]: ", 2)
+        choice = ask_choice("Select a report [1-3], or Press [B]: ", 3)
         if choice == 0:
             return
-        [None, clinic_overview, mhwp_workload][choice](conn)
+        [None, clinic_overview, mhwp_workload, mood_groups][choice](conn)
 
 
 # ----------------------------------------------------------------------
@@ -221,6 +232,116 @@ def mhwp_workload(conn):
         print("  " + "-" * len(header))
         for name, patients, confirmed, requested in table:
             print(f"  {name:<21}{fmt(patients):>8}{fmt(confirmed):>11}{fmt(requested):>11}")
+
+    print()
+    wait_for_back(" Press [B] to go back to VIEW REPORTS: ")
+
+
+# ----------------------------------------------------------------------
+# [3] Mood by gender & age band
+# ----------------------------------------------------------------------
+def age_at(dob):
+    born = datetime.strptime(dob, "%Y-%m-%d")
+    today = now()
+    age = today.year - born.year
+    if (today.month, today.day) < (born.month, born.day):
+        age -= 1  # the birthday has not happened yet this year
+    return age
+
+
+def age_band(dob):
+    if not dob:
+        return "Not given"
+    age = age_at(dob)
+    if age < 18:
+        return "Under 18"
+    if age <= 24:
+        return "18-24"
+    if age <= 34:
+        return "25-34"
+    if age <= 49:
+        return "35-49"
+    return "50+"
+
+
+def mood_patients(conn):
+    # Active patients with a mood entry in the last 28 days.
+    # Each patient keeps the scores of the previous 14 days and the last 14 days.
+    middle = ts(now() - timedelta(days=14))
+    rows = conn.execute(
+        """SELECT m.patient_id, m.score, m.created_at, u.gender, u.date_of_birth AS dob
+           FROM mood_entries m JOIN users u ON u.user_id = m.patient_id
+           WHERE u.role='patient' AND u.account_status='active'
+             AND m.created_at > ? AND m.created_at <= ?""",
+        (ts(now() - timedelta(days=28)), ts(now())),
+    ).fetchall()
+
+    patients = {}
+    for r in rows:
+        p = patients.setdefault(r["patient_id"], {
+            "gender": GENDER_LABEL.get(r["gender"], "Not given"),
+            "band": age_band(r["dob"]),
+            "prev": [],
+            "last": [],
+        })
+        p["last" if r["created_at"] > middle else "prev"].append(r["score"])
+    return patients, len(rows)
+
+
+def period_average(members, period):
+    # Average of the patient averages. None when too few patients wrote an entry.
+    averages = [sum(m[period]) / len(m[period]) for m in members if m[period]]
+    if len(averages) < MIN_GROUP:
+        return None
+    return sum(averages) / len(averages)
+
+
+def trend_word(prev, last):
+    if prev is None or last is None:
+        return "-"
+    if last - prev >= TREND_STEP:
+        return "Worse"
+    if last - prev <= -TREND_STEP:
+        return "Better"
+    return "Stable"
+
+
+def group_table(patients, col, order):
+    groups = {}
+    for p in patients.values():
+        groups.setdefault(p[col], []).append(p)
+    # the usual groups first, then any extra group (for example "Not given")
+    names = order + sorted(k for k in groups if k not in order)
+
+    header = f"{'Group':<22}{'Patients':>8}{'Prev 14d':>10}{'Last 14d':>10}  Trend"
+    print("  " + header)
+    print("  " + "-" * len(header))
+    for name in names:
+        members = groups.get(name, [])
+        if len(members) < MIN_GROUP:
+            if members or name in order:
+                print(f"  {name:<22}{'< ' + str(MIN_GROUP):>8}{'-':>10}{'-':>10}  -")
+            continue
+        prev = period_average(members, "prev")
+        last = period_average(members, "last")
+        prev_text = "-" if prev is None else f"{prev:.2f}"
+        last_text = "-" if last is None else f"{last:.2f}"
+        print(f"  {name:<22}{len(members):>8}{prev_text:>10}{last_text:>10}  {trend_word(prev, last)}")
+
+
+def mood_groups(conn):
+    patients, entries = mood_patients(conn)
+    heading("MOOD BY GENDER & AGE  |  14-DAY COMPARISON")
+    print("  Period:  Last 14 days vs previous 14 days")
+    print("  Scale:   1 (best) to 6 (worst)")
+    print(f"  Sample:  {entries} entries from {len(patients)} active patients")
+    print(f"  Note:    Groups with fewer than {MIN_GROUP} patients are hidden to protect patient privacy")
+
+    section("BY GENDER")
+    group_table(patients, "gender", GENDER_ORDER)
+
+    section("BY AGE BAND")
+    group_table(patients, "band", BAND_ORDER)
 
     print()
     wait_for_back(" Press [B] to go back to VIEW REPORTS: ")
