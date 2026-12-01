@@ -63,7 +63,7 @@ def update_email_table(connection, to_user_id, subject, body):
 
     #the row above is the patient's notification inside the app; below sends out the real email 
     if not send_real_email(address, subject, full_body):
-        print("(The email could not be sent out, but it is saved under your notifications.)")
+        print("(The email could not be sent out, but it is saved under the notifications.)")
 
 
 def send_out_email(connection, appointment_id, kind):

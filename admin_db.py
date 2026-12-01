@@ -6,7 +6,7 @@ from datetime import date, timedelta, datetime
 def get_patients_for_allocation_menu(connection):
     return connection.execute("""
         SELECT u.user_id, u.name, u.account_status, m.name,
-               p.assigned_practitioner_id
+               p.assigned_practitioner_id, u.username
         FROM users AS u
         JOIN patient_profiles AS p
             ON u.user_id = p.patient_id
@@ -203,7 +203,7 @@ def change_patient_allocation(connection, patient_id, mhwp_id):
 def get_users_for_edit(connection):
     return connection.execute(
         """
-        SELECT user_id, name, role, account_status
+        SELECT user_id, name, role, account_status, username
         FROM users
         WHERE role IN ('patient', 'practitioner')
         ORDER BY role, name
