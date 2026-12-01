@@ -468,14 +468,33 @@ def show_admin_summary(connection):
 # Shows 10 items per page.
 # The admin can move between pages, jump to a page, or pick an item.
 def show_paged_list(
-    load_items, screen_title, column_titles, make_row_text, open_item, item_name, back_to
+    load_items, screen_title, column_titles, make_row_text, open_item,
+    item_name, back_to, search_columns=(1,)
 ):
     page_size = 10
     page = 1
-    items = load_items()
+    search = ""  # the text the Admin searched for
+    all_items = load_items()
+
+    # Keep the items where any search column contains the search text
+    def apply_search():
+        if not search:
+            return all_items
+        return [
+            item for item in all_items
+            if any(search in str(item[col] or "").lower() for col in search_columns)
+        ]
+
+    items = apply_search()
 
     while True:
         if not items: # not items is true when the list is empty
+            if search:
+                print(f"No {item_name}s match '{search}'.")
+                search = ""
+                items = apply_search()
+                page = 1
+                continue
             print(f"No {item_name}s found.")
             return
 
@@ -489,17 +508,21 @@ def show_paged_list(
         print("\n================================")
         print(f"       {screen_title}")
         print("================================")
-        print(f"Page {page} of {total_pages}\n")
+        print(f"Page {page} of {total_pages}")
+        if search:
+            print(f"Showing {len(items)} of {len(all_items)} for '{search}'")
+        print()
         print(column_titles)
 
         for number, item in enumerate(page_items, start + 1):
             print(make_row_text(number, item))
 
-        print(f"\n- Select a number to edit the {item_name}")
-        print("▪ Press [N] for the next page")
-        print("▪ Press [P] for the previous page")
-        print("▪ Enter 'page 3' to go to page 3 (use any page number)")
-        print(f"▪ Press [B] to go back to {back_to}\n")
+        print(f"\nType a row number to edit a {item_name}\n")
+        print("Pages:   [N] next page    [P] previous page    or type 'page 3'")
+        print("Search:  type 's riley' to search by name or username")
+        if search:
+            print("Search:  [C] clear the search")
+        print(f"Leave:   [B] back to {back_to}\n")
 
         choice = input(f"Enter a {item_name} number or a key: ").strip().lower()
 
@@ -518,6 +541,20 @@ def show_paged_list(
             else:
                 print("You are already on the first page.")
 
+        elif choice == "c" and search:
+            search = ""
+            items = apply_search()
+            page = 1
+
+        elif choice.startswith("s "):  # for example "s riley"
+            text = choice[2:].strip()
+            if text:
+                search = text
+                items = apply_search()
+                page = 1
+            else:
+                print("Please enter some text to search for.")
+
         elif choice.startswith("page"):  # for example "page 3"
             page_text = choice[4:].strip()
             if not page_text.isdigit():
@@ -532,7 +569,8 @@ def show_paged_list(
             if start < number <= start + len(page_items):
                 if open_item(items[number - 1]):
                     return
-                items = load_items()  # reload so the screen shows changes
+                all_items = load_items()  # reload so the screen shows changes
+                items = apply_search()
             else:
                 print("Please choose a number shown on this page.")
 
@@ -549,7 +587,7 @@ def show_users_by_role(connection, role):
         ]
 
     def show_row(number, user):
-        return f"{number:<5}{user[1]:<25}{user[3]}"
+        return f"{number:<5}{user[1]:<25}{user[4]:<20}{user[3]}"
 
     # Returns True when the user list should close (after a delete or disable)
     def open_user(selected_user):
@@ -557,6 +595,7 @@ def show_users_by_role(connection, role):
             print("\n================================")
             print(f"       {selected_user[1]}")
             print("================================")
+            print(f"Username: {selected_user[4]}")
             print(f"Role: {selected_user[2]}")
             print(f"Status: {selected_user[3]}")
 
@@ -604,11 +643,12 @@ def show_users_by_role(connection, role):
     show_paged_list(
         load_items=get_users,
         screen_title=f"{role.upper()}S",
-        column_titles=f"{'No':<5}{'Name':<25}{'Status'}",
+        column_titles=f"{'No':<5}{'Name':<25}{'Username':<20}{'Status'}",
         make_row_text=show_row,
         open_item=open_user,
         item_name="user",
-        back_to="Manage Users"
+        back_to="Manage Users",
+        search_columns=(1, 4)  # name and username
     )
 
 
@@ -639,6 +679,24 @@ def send_new_allocation_emails(
 
     update_email_table(connection, patient_id, subject, patient_body)
     update_email_table(connection, mhwp_id, subject, mhwp_body)
+
+
+# Email the patient and the old MHWP about the removed allocation
+def send_allocation_removed_emails(
+    connection, patient_id, patient_name, old_mhwp_id, old_mhwp_name
+):
+    subject = "Allocation Removed Notification"
+
+    patient_body = (
+        f"Your allocation to {old_mhwp_name} has been removed. "
+        f"You do not have an MHWP at the moment."
+    )
+    mhwp_body = (
+        f"The patient {patient_name} has been removed from your allocation."
+    )
+
+    update_email_table(connection, patient_id, subject, patient_body)
+    update_email_table(connection, old_mhwp_id, subject, mhwp_body)
 
 
 # Email the patient and the old MHWP about the cancelled bookings
@@ -757,6 +815,13 @@ def change_allocation_for_patient(connection, patient):
                 f"and {current_name}."
             )
 
+    # Show who is told about the removed allocation
+    if new_id is None:
+        print(
+            f"\nA removal email will be sent to {patient_name} "
+            f"and {current_name}."
+        )
+
     # Show who is told about the new allocation
     if new_id is not None:
         print(
@@ -798,6 +863,12 @@ def change_allocation_for_patient(connection, patient):
             reallocated=new_id is not None
         )
 
+    # Tell the patient and the old MHWP that the allocation was removed
+    if new_id is None:
+        send_allocation_removed_emails(
+            connection, patient_id, patient_name, current_id, current_name
+        )
+
     # Tell the patient and the new MHWP about the new allocation
     if new_id is not None:
         send_new_allocation_emails(
@@ -814,7 +885,7 @@ def show_allocation_menu(connection):
 
     def show_row(number, patient):
         mhwp = patient[3] or "None"
-        return f"{number:<5}{patient[1]:<25}{patient[2]:<12}{mhwp}"
+        return f"{number:<5}{patient[1]:<25}{patient[5]:<14}{patient[2]:<12}{mhwp}"
 
     def change_allocation(patient):
         change_allocation_for_patient(connection, patient)
@@ -822,11 +893,12 @@ def show_allocation_menu(connection):
     show_paged_list(
         load_items=get_patients,
         screen_title="MANAGE ALLOCATIONS",
-        column_titles=f"{'No':<5}{'Patient':<25}{'Status':<12}{'MHWP'}",
+        column_titles=f"{'No':<5}{'Patient':<25}{'Username':<14}{'Status':<12}{'MHWP'}",
         make_row_text=show_row,
         open_item=change_allocation,
         item_name="patient",
-        back_to="the Admin menu"
+        back_to="the Admin menu",
+        search_columns=(1, 3, 5)  # patient name, MHWP name and username
     )
 
 
