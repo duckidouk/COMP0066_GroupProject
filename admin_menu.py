@@ -1,7 +1,7 @@
 import math
 import sqlite3
 from datetime import datetime
-from utils import is_valid_name, is_valid_email
+from utils import is_valid_name, is_valid_email, clear_screen
 from admin_reports import screen_reports
 from sending_emails import update_email_table
 
@@ -486,14 +486,20 @@ def show_paged_list(
         ]
 
     items = apply_search()
+    clear_next = True  # False when a message is on screen that the Admin must still read
 
     while True:
+        if clear_next:
+            clear_screen()
+        clear_next = True
+
         if not items: # not items is true when the list is empty
             if search:
                 print(f"No {item_name}s match '{search}'.")
                 search = ""
                 items = apply_search()
                 page = 1
+                clear_next = False
                 continue
             print(f"No {item_name}s found.")
             return
@@ -527,6 +533,7 @@ def show_paged_list(
         choice = input(f"Enter a {item_name} number or a key: ").strip().lower()
 
         if choice == "b":
+            clear_screen()
             return
 
         elif choice == "n":
@@ -534,12 +541,14 @@ def show_paged_list(
                 page += 1
             else:
                 print("You are already on the last page.")
+                clear_next = False
 
         elif choice == "p":
             if page > 1:
                 page -= 1
             else:
                 print("You are already on the first page.")
+                clear_next = False
 
         elif choice == "c" and search:
             search = ""
@@ -554,15 +563,18 @@ def show_paged_list(
                 page = 1
             else:
                 print("Please enter some text to search for.")
+                clear_next = False
 
         elif choice.startswith("page"):  # for example "page 3"
             page_text = choice[4:].strip()
             if not page_text.isdigit():
                 print("Please enter a valid key.")
+                clear_next = False
             elif 1 <= int(page_text) <= total_pages:
                 page = int(page_text)
             else:
                 print(f"Please enter a page from 1 to {total_pages}.")
+                clear_next = False
 
         elif choice.isdigit():
             number = int(choice)
@@ -573,9 +585,11 @@ def show_paged_list(
                 items = apply_search()
             else:
                 print("Please choose a number shown on this page.")
+                clear_next = False
 
         else:
             print(f"Please enter a {item_name} number or enter a valid key.")
+            clear_next = False
 
 
 # Display patients or practitioners, 10 per page
@@ -599,6 +613,7 @@ def show_users_by_role(connection, role):
             print(f"Role: {selected_user[2]}")
             print(f"Status: {selected_user[3]}")
 
+        clear_screen()
         show_header()
 
         while True:
@@ -919,6 +934,7 @@ def admin_menu(connection, admin_id):
         choice = input("Choose an option (1-4): ").strip()
 
         if choice == "1":
+            clear_screen()
             while True:
                 print(
                     "\n================================\n"
@@ -939,6 +955,7 @@ def admin_menu(connection, admin_id):
                     show_users_by_role(connection, "practitioner")
 
                 elif action == "b":
+                    clear_screen()
                     break
 
                 else:

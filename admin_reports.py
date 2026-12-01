@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from utils import clear_screen
 
 ROLE = {"admin": "Admin", "practitioner": "MHWP", "patient": "Patient"}
 GENDER_LABEL = {
@@ -35,6 +36,7 @@ def week_label(week_start, next_week):
 
 
 def heading(text):
+    clear_screen()
     print("\n" + "=" * WIDTH)
     print(" " + text)
     print("=" * WIDTH)
@@ -88,6 +90,7 @@ def screen_reports(conn):
         print("\n  [B] Back to Admin menu\n")
         choice = ask_choice("Select a report [1-3], or Press [B]: ", 3)
         if choice == 0:
+            clear_screen()
             return
         [None, clinic_overview, mhwp_workload, mood_groups][choice](conn)
 
