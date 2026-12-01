@@ -41,11 +41,11 @@ SAMPLE_USERS = [
     ("mhwp12", "", "Dr Lucas Evans", "lucas.evans@therapylink.test", "non_binary", "1975-09-02", "practitioner", "2026-11-01T09:00:00"),
     ("mhwp13", "", "Dr Amara Okafor", "amara.okafor@therapylink.test", "male", "1982-06-21", "practitioner", "2026-11-01T09:00:00"),
     ("mhwp14", "", "Dr Henry Adams", "henry.adams@therapylink.test", "female", "1988-11-30", "practitioner", "2026-11-01T09:00:00"),
-    ("mhwp15", "", "Dr Leila Hassan", "leila.hassan@therapylink.test", "male", "1991-04-08", "practitioner", "2026-11-01T09:00:00"),
+    ("mhwp15", "", "Dr Leila Hassan", "leila.hassan@therapylink.test", "prefer_not_to_say", "1991-04-08", "practitioner", "2026-11-01T09:00:00"),
     ("mhwp16", "", "Dr Benjamin Turner", "benjamin.turner@therapylink.test", "female", "1994-12-17", "practitioner", "2026-11-01T09:00:00"),
     ("mhwp17", "", "Dr Chloe Robinson", "chloe.robinson@therapylink.test", "male", "1997-07-25", "practitioner", "2026-11-01T09:00:00"),
     ("mhwp18", "", "Dr Samuel Brooks", "samuel.brooks@therapylink.test", "female", "2000-02-11", "practitioner", "2026-11-01T09:00:00"),
-    ("mhwp19", "", "Dr Fatima Ali", "fatima.ali@therapylink.test", "male", "2002-08-19", "practitioner", "2026-11-01T09:00:00"),
+    ("mhwp19", "", "Dr Fatima Ali", "fatima.ali@therapylink.test", "prefer_not_to_say", "2002-08-19", "practitioner", "2026-11-01T09:00:00"),
     ("mhwp20", "", "Dr James Cooper", "james.cooper@therapylink.test", "male", "2004-05-06", "practitioner", "2026-11-01T09:00:00"),
     ("mhwp21", "", "Dr Elena Rossi", "elena.rossi@therapylink.test", "female", "2006-10-03", "practitioner", "2026-11-01T09:00:00"),
     ("mhwp22", "", "Dr William Parker", "william.parker@therapylink.test", "non_binary", "1968-03-14", "practitioner", "2026-11-01T09:00:00"),
@@ -70,13 +70,13 @@ SAMPLE_USERS = [
     ("patient11", "", "Reese Morgan", "reese.morgan@therapylink.test", "male", "2002-08-19", "patient", "2026-11-01T09:00:00"),
     ("patient12", "", "Rowan Cole", "rowan.cole@therapylink.test", "female", "2004-05-06", "patient", "2026-11-01T09:00:00"),
     ("patient13", "", "Morgan Hayes", "morgan.hayes@therapylink.test", "female", "2006-10-03", "patient", "2026-11-01T09:00:00"),
-    ("patient14", "", "Alex Rivera", "alex.rivera@therapylink.test", "male", "1968-03-14", "patient", "2026-11-01T09:00:00"),
+    ("patient14", "", "Alex Rivera", "alex.rivera@therapylink.test", "prefer_not_to_say", "1968-03-14", "patient", "2026-11-01T09:00:00"),
     ("patient15", "", "Jamie Collins", "jamie.collins@therapylink.test", "female", "1975-09-02", "patient", "2026-11-01T09:00:00"),
     ("patient16", "", "Riley Thompson", "riley.thompson@therapylink.test", "female", "1982-06-21", "patient", "2026-11-01T09:00:00"),
     ("patient17", "", "Casey Ward", "casey.ward@therapylink.test", "female", "1988-11-30", "patient", "2026-11-01T09:00:00"),
     ("patient18", "", "Jordan Price", "jordan.price@therapylink.test", "female", "1991-04-08", "patient", "2026-11-01T09:00:00"),
     ("patient19", "", "Taylor James", "taylor.james@therapylink.test", "female", "1994-12-17", "patient", "2026-11-01T09:00:00"),
-    ("patient20", "", "Avery Scott", "avery.scott@therapylink.test", "female", "1997-07-25", "patient", "2026-11-01T09:00:00"),
+    ("patient20", "", "Avery Scott", "avery.scott@therapylink.test", "prefer_not_to_say", "1997-07-25", "patient", "2026-11-01T09:00:00"),
     ("patient21", "", "Quinn Bell", "quinn.bell@therapylink.test", "non_binary", "2000-02-11", "patient", "2026-11-01T09:00:00"),
     ("patient22", "", "Cameron Young", "cameron.young@therapylink.test", "female", "2002-08-19", "patient", "2026-11-01T09:00:00"),
     ("patient23", "", "Drew King", "drew.king@therapylink.test", "female", "2004-05-06", "patient", "2026-11-01T09:00:00"),
@@ -106,10 +106,10 @@ SAMPLE_USERS = [
     ("patient47", "", "Taylor Jameson", "taylor.jameson@therapylink.test", "male", "1968-03-14", "patient", "2026-11-01T09:00:00"),
     ("patient48", "", "Avery Reed", "avery.reed@therapylink.test", "female", "1975-09-02", "patient", "2026-11-01T09:00:00"),
     ("patient49", "", "Quinn Scott", "quinn.scott@therapylink.test", "male", "1982-06-21", "patient", "2026-11-01T09:00:00"),
-    ("patient50", "", "Cameron Bell", "cameron.bell@therapylink.test", "female", "1988-11-30", "patient", "2026-11-01T09:00:00"),
+    ("patient50", "", "Cameron Bell", "cameron.bell@therapylink.test", "prefer_not_to_say", "1988-11-30", "patient", "2026-11-01T09:00:00"),
     ("patient51", "", "Drew Young", "drew.young@therapylink.test", "male", "1991-04-08", "patient", "2026-11-01T09:00:00"),
     ("patient52", "", "Harper King", "harper.king@therapylink.test", "non_binary", "1994-12-17", "patient", "2026-11-01T09:00:00"),
-    ("patient53", "", "Reese Lewis", "reese.lewis@therapylink.test", "female", "1997-07-25", "patient", "2026-11-01T09:00:00"),
+    ("patient53", "", "Reese Lewis", "reese.lewis@therapylink.test", "prefer_not_to_say", "1997-07-25", "patient", "2026-11-01T09:00:00"),
     ("patient54", "", "Rowan Carter", "rowan.carter@therapylink.test", "female", "2000-02-11", "patient", "2026-11-01T09:00:00"),
     ("patient55", "", "Morgan Mitchell", "morgan.mitchell@therapylink.test", "male", "2002-08-19", "patient", "2026-11-01T09:00:00"),
     ("patient56", "", "Alex Evans", "alex.evans@therapylink.test", "female", "2004-05-06", "patient", "2026-11-01T09:00:00"),
@@ -127,6 +127,19 @@ SAMPLE_USERS = [
     ("patient68", "", "Rowan Foster", "rowan.foster@therapylink.test", "female", "2006-10-03", "patient", "2026-11-01T09:00:00"),
     ("patient69", "", "Morgan Diaz", "morgan.diaz@therapylink.test", "male", "1968-03-14", "patient", "2026-11-01T09:00:00"),
     ("patient70", "", "Alex Cole", "alex.cole@therapylink.test", "male", "1975-09-02", "patient", "2026-11-01T09:00:00"),
+]
+
+# Accounts the admin has disabled: username, disabled at.
+# A disabled account has no practitioner, and a disabled practitioner has no patients.
+SAMPLE_DISABLED_USERS = [
+    ("mhwp26", "2026-11-20T09:00:00"),
+    ("mhwp27", "2026-11-20T09:00:00"),
+    ("mhwp28", "2026-11-20T09:00:00"),
+    ("mhwp29", "2026-11-20T09:00:00"),
+    ("mhwp30", "2026-11-20T09:00:00"),
+    ("patient58", "2026-11-20T09:00:00"),
+    ("patient69", "2026-11-20T09:00:00"),
+    ("patient70", "2026-11-20T09:00:00"),
 ]
 
 SAMPLE_PATIENT_PROFILES = [
@@ -155,11 +168,11 @@ SAMPLE_PATIENT_PROFILES = [
     ("patient23", "emergency23@therapylink.test", "mhwp23"),
     ("patient24", "emergency24@therapylink.test", "mhwp24"),
     ("patient25", "emergency25@therapylink.test", "mhwp25"),
-    ("patient26", "emergency26@therapylink.test", "mhwp26"),
-    ("patient27", "emergency27@therapylink.test", "mhwp27"),
-    ("patient28", "emergency28@therapylink.test", "mhwp28"),
-    ("patient29", "emergency29@therapylink.test", "mhwp29"),
-    ("patient30", "emergency30@therapylink.test", "mhwp30"),
+    ("patient26", "emergency26@therapylink.test", "mhwp11"),
+    ("patient27", "emergency27@therapylink.test", "mhwp12"),
+    ("patient28", "emergency28@therapylink.test", "mhwp13"),
+    ("patient29", "emergency29@therapylink.test", "mhwp14"),
+    ("patient30", "emergency30@therapylink.test", "mhwp15"),
     ("patient31", "emergency31@therapylink.test", "mhwp1"),
     ("patient32", "emergency32@therapylink.test", "mhwp2"),
     ("patient33", "emergency33@therapylink.test", "mhwp3"),
@@ -185,11 +198,11 @@ SAMPLE_PATIENT_PROFILES = [
     ("patient53", "emergency53@therapylink.test", "mhwp23"),
     ("patient54", "emergency54@therapylink.test", "mhwp24"),
     ("patient55", "emergency55@therapylink.test", "mhwp25"),
-    ("patient56", "emergency56@therapylink.test", "mhwp26"),
-    ("patient57", "emergency57@therapylink.test", "mhwp27"),
-    ("patient58", "emergency58@therapylink.test", "mhwp28"),
-    ("patient59", "emergency59@therapylink.test", "mhwp29"),
-    ("patient60", "emergency60@therapylink.test", "mhwp30"),
+    ("patient56", "emergency56@therapylink.test", "mhwp16"),
+    ("patient57", "emergency57@therapylink.test", "mhwp17"),
+    ("patient58", "emergency58@therapylink.test", None),
+    ("patient59", "emergency59@therapylink.test", "mhwp18"),
+    ("patient60", "emergency60@therapylink.test", "mhwp19"),
     ("patient61", "emergency61@therapylink.test", None),
     ("patient62", "emergency62@therapylink.test", None),
     ("patient63", "emergency63@therapylink.test", None),
@@ -853,6 +866,30 @@ SAMPLE_MOOD_ENTRIES = [
     ("patient70", 3, "I felt relaxed after a calm evening."),
 ]
 
+# The admin report hides a day when fewer than 3 patients in a group wrote an entry.
+# These 12 patients each write one entry on every one of the last 7 days, so every
+# gender group and every age band always has 3 patients on every day.
+# 3 patients per gender: male, female, non binary, prefer not to say.
+# 3 patients per age band: 18 to 24, 25 to 34, 35 to 49, 50 and over.
+DAILY_ENTRY_PATIENTS = [
+    "patient1", "patient4", "patient5",
+    "patient12", "patient13", "patient15",
+    "patient3", "patient8", "patient21",
+    "patient20", "patient50", "patient61",
+]
+# One comment for each of the last 7 days, oldest first. Each is different, so the
+# check for an existing entry does not skip any day.
+DAILY_ENTRY_COMMENTS = [
+    "I started the week with a short walk.",
+    "I had a steady day with a few small tasks.",
+    "I felt a little tired but kept to my routine.",
+    "I spoke with someone I trust today.",
+    "I took some time to rest this evening.",
+    "I felt calmer after tidying my space.",
+    "I made a simple plan for tomorrow.",
+]
+DAILY_ENTRY_SCORES = [3, 2, 4, 3, 2, 3, 4]
+
 SAMPLE_JOURNAL_ENTRIES = [
     ("patient1", "I took a break outside today and noticed that it helped me reset."),
     ("patient2", "Writing down one thing I handled well today made the evening feel easier."),
@@ -866,8 +903,10 @@ SAMPLE_PATIENT_NOTES = [
     ("patient2", "mhwp2", "Patient identified taking regular breaks as a helpful coping strategy."),
 ]
 
-# The first three are older history; the rest are upcoming (20 Nov - 4 Dec 2026).
-# "confirmed" = booked and accepted by the MHWP, "requested" = waiting for the MHWP.
+# The first three, and the 12 at the end, are past history (all within the 30 days before 30 Nov 2026,
+# so the admin report has completed and cancelled appointments to count). The rest are upcoming.
+# "confirmed" = booked and accepted by the MHWP, "requested" = waiting for the MHWP,
+# "cancelled" = called off. A confirmed appointment in the past counts as completed.
 SAMPLE_APPOINTMENTS = [
     ("patient1", "mhwp1", "2026-11-12T10:00:00", "confirmed", "2026-11-10T11:00:00"),
     ("patient1", "mhwp1", "2026-11-13T14:00:00", "requested", "2026-11-10T11:00:00"),
@@ -902,6 +941,20 @@ SAMPLE_APPOINTMENTS = [
     ("patient30", "mhwp30", "2026-11-27T13:00:00", "requested", "2026-11-20T09:00:00"),
     ("patient31", "mhwp3", "2026-11-27T14:00:00", "confirmed", "2026-11-20T09:00:00"),
     ("patient32", "mhwp4", "2026-11-27T15:00:00", "requested", "2026-11-20T09:00:00"),
+    # past history: 8 confirmed (completed)
+    ("patient3", "mhwp3", "2026-11-04T10:00:00", "confirmed", "2026-11-02T10:00:00"),
+    ("patient4", "mhwp4", "2026-11-05T11:00:00", "confirmed", "2026-11-03T10:00:00"),
+    ("patient5", "mhwp5", "2026-11-06T14:00:00", "confirmed", "2026-11-03T10:00:00"),
+    ("patient6", "mhwp6", "2026-11-09T09:00:00", "confirmed", "2026-11-05T10:00:00"),
+    ("patient7", "mhwp7", "2026-11-10T13:00:00", "confirmed", "2026-11-06T10:00:00"),
+    ("patient8", "mhwp8", "2026-11-16T15:00:00", "confirmed", "2026-11-12T10:00:00"),
+    ("patient9", "mhwp9", "2026-11-17T10:00:00", "confirmed", "2026-11-13T10:00:00"),
+    ("patient10", "mhwp10", "2026-11-18T14:00:00", "confirmed", "2026-11-13T10:00:00"),
+    # past history: 4 cancelled
+    ("patient11", "mhwp11", "2026-11-05T09:00:00", "cancelled", "2026-11-02T10:00:00"),
+    ("patient12", "mhwp12", "2026-11-11T11:00:00", "cancelled", "2026-11-06T10:00:00"),
+    ("patient13", "mhwp13", "2026-11-17T13:00:00", "cancelled", "2026-11-12T10:00:00"),
+    ("patient14", "mhwp14", "2026-11-19T15:00:00", "cancelled", "2026-11-13T10:00:00"),
 ]
 
 
@@ -921,6 +974,19 @@ def upcoming_sample_appointments(now):
         ("patient2", "mhwp2", second, 9, "requested"),
         ("patient1", "mhwp1", third, 11, "requested"),
         ("patient2", "mhwp2", third, 15, "confirmed"),
+        # bookings for more MHWPs, so the admin workload report has varied numbers
+        ("patient3", "mhwp3", first, 9, "confirmed"),
+        ("patient4", "mhwp4", first, 13, "requested"),
+        ("patient5", "mhwp5", first, 15, "confirmed"),
+        ("patient6", "mhwp6", second, 10, "requested"),
+        ("patient7", "mhwp7", second, 11, "confirmed"),
+        ("patient8", "mhwp8", second, 13, "confirmed"),
+        ("patient9", "mhwp9", third, 9, "requested"),
+        ("patient10", "mhwp10", third, 10, "confirmed"),
+        ("patient11", "mhwp11", third, 14, "requested"),
+        ("patient12", "mhwp12", first, 14, "requested"),
+        ("patient13", "mhwp13", second, 15, "confirmed"),
+        ("patient14", "mhwp14", third, 13, "confirmed"),
     ]
     created_at = now.isoformat(timespec="seconds")
     return [
@@ -948,6 +1014,15 @@ def seed_sample_data():
             for username, _, _, _, _, _, role, _ in SAMPLE_USERS
             if role != "admin"
         }
+
+        connection.executemany(
+            """
+            UPDATE users
+            SET account_status = 'disabled', disabled_at = ?
+            WHERE username = ? AND account_status = 'active'
+            """,
+            [(disabled_at, username) for username, disabled_at in SAMPLE_DISABLED_USERS],
+        )
 
         connection.executemany(
             """
@@ -984,7 +1059,7 @@ def seed_sample_data():
         )
 
         mood_end_date = datetime.now()
-        mood_start_date = mood_end_date - timedelta(weeks=2)
+        mood_start_date = mood_end_date - timedelta(weeks=4)  # 2 weeks vs 2 weeks in the admin report
         for username, score, comment in SAMPLE_MOOD_ENTRIES:
             patient_id = user_ids[username]
             exists = connection.execute(
@@ -1006,6 +1081,36 @@ def seed_sample_data():
                     """,
                     (patient_id, score, comment, created_at),
                 )
+
+        # One entry per patient on each of the last 7 days (see DAILY_ENTRY_PATIENTS)
+        now = datetime.now()
+        for index, username in enumerate(DAILY_ENTRY_PATIENTS):
+            patient_id = user_ids[username]
+            for position, comment in enumerate(DAILY_ENTRY_COMMENTS):
+                days_ago = len(DAILY_ENTRY_COMMENTS) - 1 - position
+                day = now.date() - timedelta(days=days_ago)
+                day_start = datetime.combine(day, time(0, 0))
+                day_end = min(day_start + timedelta(hours=23, minutes=59), now)
+                exists = connection.execute(
+                    """
+                    SELECT 1 FROM mood_entries
+                    WHERE patient_id = ? AND comment = ?
+                    """,
+                    (patient_id, comment),
+                ).fetchone()
+                if not exists:
+                    connection.execute(
+                        """
+                        INSERT INTO mood_entries (patient_id, score, comment, created_at)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (
+                            patient_id,
+                            DAILY_ENTRY_SCORES[(position + index) % len(DAILY_ENTRY_SCORES)],
+                            comment,
+                            random_datetime(day_start, day_end).isoformat(timespec="seconds"),
+                        ),
+                    )
 
         for username, content in SAMPLE_JOURNAL_ENTRIES:
             patient_id = user_ids[username]

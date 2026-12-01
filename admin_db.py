@@ -5,7 +5,8 @@ from datetime import date, timedelta, datetime
 # Get all patients and their current MHWP
 def get_patients_for_allocation_menu(connection):
     return connection.execute("""
-        SELECT u.user_id, u.name, u.account_status, m.name
+        SELECT u.user_id, u.name, u.account_status, m.name,
+               p.assigned_practitioner_id
         FROM users AS u
         JOIN patient_profiles AS p
             ON u.user_id = p.patient_id
@@ -96,6 +97,105 @@ def allocate_patient(connection, patient_id, mhwp_id):
     connection.commit()
 
     return result.rowcount == 1
+
+
+# A2b - Find the future live bookings between a patient and an MHWP
+
+def get_future_bookings_with_mhwp(connection, patient_id, mhwp_id):
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    return connection.execute(
+        """
+        SELECT appointment_id, scheduled_time
+        FROM appointments
+        WHERE patient_id = ?
+          AND practitioner_id = ?
+          AND status IN ('requested', 'confirmed')
+          AND datetime(scheduled_time) > datetime(?)
+        ORDER BY datetime(scheduled_time)
+        """,
+        (patient_id, mhwp_id, now)
+    ).fetchall()
+
+
+# A2b - Change a patient's MHWP, or remove it (mhwp_id of None)
+# Future bookings with the old MHWP are cancelled in the same save.
+# Returns (success, cancelled_bookings)
+
+def change_patient_allocation(connection, patient_id, mhwp_id):
+
+    # Check that the patient is active
+    patient = connection.execute(
+        """
+        SELECT p.assigned_practitioner_id
+        FROM users AS u
+        JOIN patient_profiles AS p
+            ON u.user_id = p.patient_id
+        WHERE u.user_id = ?
+          AND u.role = 'patient'
+          AND u.account_status = 'active'
+        """,
+        (patient_id,)
+    ).fetchone()
+
+    if patient is None:
+        return False, []
+
+    old_mhwp_id = patient[0]
+
+    # Check that the new MHWP is active (not needed when removing)
+    if mhwp_id is not None:
+        mhwp = connection.execute(
+            """
+            SELECT user_id
+            FROM users
+            WHERE user_id = ?
+              AND role = 'practitioner'
+              AND account_status = 'active'
+            """,
+            (mhwp_id,)
+        ).fetchone()
+
+        if mhwp is None:
+            return False, []
+
+    # Nothing to change if the patient already has this MHWP
+    if old_mhwp_id == mhwp_id:
+        return True, []
+
+    # Find the bookings that the change cancels
+    cancelled = []
+
+    if old_mhwp_id is not None:
+        cancelled = get_future_bookings_with_mhwp(
+            connection, patient_id, old_mhwp_id
+        )
+
+    # Save the cancellations and the new allocation together
+    with connection:
+        for booking in cancelled:
+            connection.execute(
+                """
+                UPDATE appointments
+                SET status = 'cancelled'
+                WHERE appointment_id = ?
+                """,
+                (booking[0],)
+            )
+
+        result = connection.execute(
+            """
+            UPDATE patient_profiles
+            SET assigned_practitioner_id = ?
+            WHERE patient_id = ?
+            """,
+            (mhwp_id, patient_id)
+        )
+
+        if result.rowcount != 1:
+            raise ValueError("Unable to change the allocation.")
+
+    return True, cancelled
 
 
 # A3 - Get patients and MHWPs for the Admin to manage

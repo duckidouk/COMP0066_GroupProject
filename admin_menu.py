@@ -1,13 +1,15 @@
+import math
 import sqlite3
 from datetime import datetime
 from utils import is_valid_name, is_valid_email
 from admin_reports import screen_reports
+from sending_emails import update_email_table
 
 from admin_db import (
     get_patients_for_allocation_menu,
-    get_unallocated_patients,
+    get_future_bookings_with_mhwp,
     get_active_mhwps,
-    allocate_patient,
+    change_patient_allocation,
     get_user_details,
     get_users_for_edit,
     update_user_detail,
@@ -24,8 +26,8 @@ from admin_db import (
 
 # Check that the Admin selects a valid menu number
 
-def choose_number(prompt, maximum):
-    print("\nPress B to return to Admin menu")
+def choose_number(prompt, maximum, back_to="the previous screen"):
+    print(f"\nPress [B] to go back to {back_to}")
 
     while True:
         choice = input(prompt).strip()
@@ -40,8 +42,8 @@ def choose_number(prompt, maximum):
 
 # Ask the Admin to confirm an action
 
-def confirm_action(prompt):
-    print("\nPress B to return to Admin menu")
+def confirm_action(prompt, back_to="the previous screen"):
+    print(f"\nPress [B] to go back to {back_to}")
 
     while True:
         answer = input(prompt).strip().lower()
@@ -53,7 +55,7 @@ def confirm_action(prompt):
             return False
 
         else:
-            print("Please enter y, n, or B.")
+            print("Please enter [Y], [N], or [B].")
 
 # A3 - Ask for a new value and validate it
 
@@ -81,20 +83,22 @@ def readable_value(field_number, value):
 
 
 def ask_new_value(field_number):
-    print("\nPress B to return to Admin menu")
-
     if field_number == 4:
         print("\nChoose a gender:\n")
 
         for number, gender in enumerate(GENDERS, start=1):
             print(f"{number}. {gender[1]}")
 
-        number = choose_number("\nChoose a gender: ", len(GENDERS))
+        number = choose_number(
+            "\nChoose a gender: ", len(GENDERS), back_to="the user menu"
+        )
 
         if number == 0:
             return None
 
         return GENDERS[number - 1][0]
+
+    print("\nPress [B] to go back to the user menu")
 
     while True:
         if field_number == 5:
@@ -128,73 +132,6 @@ def ask_new_value(field_number):
             print("Invalid value. Please try again.")
 
 
-# A2a - Display patients and available MHWPs
-
-def show_unallocated_patients(connection):
-    patients = get_unallocated_patients(connection)
-    mhwps = get_active_mhwps(connection)
-
-    print("\n================================")
-    print("       ALLOCATE PATIENT")
-    print("================================")
-
-    if not patients:
-        print("All active patients have an assigned MHWP.")
-        return
-
-    print("\nUnallocated patients:\n")
-
-    for number, patient in enumerate(patients, start=1):
-        print(f"{number}. {patient[1]}")
-
-    if not mhwps:
-        print("\nNo active MHWPs are available.")
-        return
-
-    print("\nAvailable MHWPs:\n")
-
-    for number, mhwp in enumerate(mhwps, start=1):
-        print(f"{number}. {mhwp[1]}")
-
-    # Step 1 - Select a patient
-    patient_number = choose_number(
-        "\nChoose a patient: ", len(patients)
-    )
-
-    if patient_number == 0:
-        print("Allocation cancelled.")
-        return
-
-    # Step 2 - Select an MHWP
-    mhwp_number = choose_number(
-        "Choose an MHWP: ", len(mhwps)
-    )
-
-    if mhwp_number == 0:
-        print("Allocation cancelled.")
-        return
-
-    # Step 3 - Retrieve the selected records
-    patient = patients[patient_number - 1]
-    mhwp = mhwps[mhwp_number - 1]
-
-    print(f"\nSelected: {patient[1]} -> {mhwp[1]}")
-
-    confirmed = confirm_action("Confirm allocation? (y/n): ")
-
-    if not confirmed:
-        print("Allocation cancelled. No changes saved.")
-        return
-
-
-    success = allocate_patient(connection, patient[0], mhwp[0])
-
-    if success:
-        print(f"Successfully allocated {patient[1]} to {mhwp[1]}.")
-    else:
-        print("Allocation failed. Please check that both users are eligible.")
-
-
 # A3 - Display patients and MHWPs whose details can be managed
 def show_users_for_edit(connection, selected_user):
     print("\n================================")
@@ -226,7 +163,7 @@ def show_users_for_edit(connection, selected_user):
 
     # Step 6 - Let the Admin select a field
     field_number = choose_number(
-        "\nChoose a field: ", maximum
+        "\nChoose a field: ", maximum, back_to="the user menu"
     )
 
     if field_number == 0:
@@ -303,7 +240,7 @@ def show_delete_user(connection, selected_user):
         print(f"- Unallocate {len(patients)} patient(s)")
 
     # Step 4 - Confirm deletion
-    confirmed = confirm_action("\nDelete? (y/n): ")
+    confirmed = confirm_action("\nDelete? (y/n): ", back_to="the user menu")
 
     if not confirmed:
         print("Deletion cancelled. No changes saved.")
@@ -344,7 +281,7 @@ def show_disable_user(connection, selected_user):
     print("- Record cancellation emails for both sides")
     print(f"- Unallocate {len(patients)} patient(s): {names or 'None'}")
 
-    confirmed = confirm_action("\nContinue? (y/n): ")
+    confirmed = confirm_action("\nContinue? (y/n): ", back_to="the user menu")
 
 
     if not confirmed:
@@ -399,9 +336,9 @@ def print_table(headers, rows):
         print(format_row(row))
 
 
+
 def show_allocation_list(patients):
 
-    # Step 4 - Display patient allocations
     print("\nALLOCATIONS\n")
 
     allocated = [
@@ -412,7 +349,7 @@ def show_allocation_list(patients):
 
     print_table(["Patient", "MHWP"], allocated)
 
-    # Step 5 - Display unallocated patients
+    
     print("\nUNALLOCATED PATIENTS\n")
 
     unallocated = [
@@ -528,168 +465,369 @@ def show_admin_summary(connection):
         show_allocation_list(patients)
 
 
-# Display patients or practitioners, 10 per page
-def show_users_by_role(connection, role):
-    users = get_users_for_edit(connection)
-
-    filtered_users = [
-        user for user in users
-        if user[2] == role
-    ]
-
-    if not filtered_users:
-        print("No users found.")
-        return
-
+# Shows 10 items per page.
+# The admin can move between pages, jump to a page, or pick an item.
+def show_paged_list(
+    load_items, screen_title, column_titles, make_row_text, open_item, item_name, back_to
+):
     page_size = 10
-    page = 0
-
-    total_pages = (len(filtered_users) + page_size - 1) // page_size
+    page = 1
+    items = load_items()
 
     while True:
-        start = page * page_size
-        end = start + page_size
-        current_users = filtered_users[start:end]
+        if not items: # not items is true when the list is empty
+            print(f"No {item_name}s found.")
+            return
+
+        # math.ceil rounds up to the next whole number
+        total_pages = math.ceil(len(items) / page_size) # len(items) = the number of items
+        page = min(page, total_pages)  # chooses the smaller one because the list may be shorter after a reload
+
+        start = (page - 1) * page_size
+        page_items = items[start:start + page_size]
 
         print("\n================================")
-        print(f"       {role.upper()}S")
+        print(f"       {screen_title}")
         print("================================")
-        print(f"Page {page + 1} of {total_pages}\n")
+        print(f"Page {page} of {total_pages}\n")
+        print(column_titles)
 
-        print(f"{'No':<5}{'Name':<25}{'Status'}")
+        for number, item in enumerate(page_items, start + 1):
+            print(make_row_text(number, item))
 
-        for number, user in enumerate(current_users, start=start + 1):
-            print(f"{number:<5}{user[1]:<25}{user[3]}")
+        print(f"\n- Select a number to edit the {item_name}")
+        print("▪ Press [N] for the next page")
+        print("▪ Press [P] for the previous page")
+        print("▪ Enter 'page 3' to go to page 3 (use any page number)")
+        print(f"▪ Press [B] to go back to {back_to}\n")
 
-        print("\nN. Next page")
-        print("P. Previous page")
-        print("\nPress B to go back\n")
+        choice = input(f"Enter a {item_name} number or a key: ").strip().lower()
 
-        choice = input("Choose a user number or N/P: ").strip().lower()
+        if choice == "b":
+            return
 
-        if choice == "n":
-            if page < total_pages - 1:
+        elif choice == "n":
+            if page < total_pages:
                 page += 1
             else:
                 print("You are already on the last page.")
 
         elif choice == "p":
-            if page > 0:
+            if page > 1:
                 page -= 1
             else:
                 print("You are already on the first page.")
 
-
-        elif choice == "b":
-            return
+        elif choice.startswith("page"):  # for example "page 3"
+            page_text = choice[4:].strip()
+            if not page_text.isdigit():
+                print("Please enter a valid key.")
+            elif 1 <= int(page_text) <= total_pages:
+                page = int(page_text)
+            else:
+                print(f"Please enter a page from 1 to {total_pages}.")
 
         elif choice.isdigit():
             number = int(choice)
-
-            if start + 1 <= number <= start + len(current_users):
-                selected_user = filtered_users[number - 1]
-
-                print("\n================================")
-                print(f"       {selected_user[1]}")
-                print("================================")
-                print(f"Role: {selected_user[2]}")
-                print(f"Status: {selected_user[3]}")
-
-
-                while True:
-                    print("\n1. Edit details")
-                    print("2. Delete user")
-
-                    if selected_user[3] == "active":
-                        print("3. Disable user")
-                    else:
-                        print("3. Re-enable user")
-
-                    print("\nPress B to go back\n")
-
-                    action = input("Choose an option (1-3): ").strip().lower()
-
-                    if action == "b":
-                        break
-
-                    elif action == "1":
-                        show_users_for_edit(connection, selected_user)
-
-
-                    elif action == "2":
-                        if show_delete_user(connection, selected_user):
-                            return
-
-
-                    elif action == "3":
-                        if selected_user[3] == "active":
-                            if show_disable_user(connection, selected_user):
-                                return
-                        else:
-                            print("Re-enable is not connected yet.")
-
-                    else:
-                        print("Please enter 1, 2, 3 or B.")
-
-
+            if start < number <= start + len(page_items):
+                if open_item(items[number - 1]):
+                    return
+                items = load_items()  # reload so the screen shows changes
             else:
                 print("Please choose a number shown on this page.")
 
         else:
-            print("Please enter a user number, N, P or B.")
+            print(f"Please enter a {item_name} number or enter a valid key.")
 
+
+# Display patients or practitioners, 10 per page
+def show_users_by_role(connection, role):
+    def get_users():
+        return [
+            user for user in get_users_for_edit(connection)
+            if user[2] == role
+        ]
+
+    def show_row(number, user):
+        return f"{number:<5}{user[1]:<25}{user[3]}"
+
+    # Returns True when the user list should close (after a delete or disable)
+    def open_user(selected_user):
+        def show_header():
+            print("\n================================")
+            print(f"       {selected_user[1]}")
+            print("================================")
+            print(f"Role: {selected_user[2]}")
+            print(f"Status: {selected_user[3]}")
+
+        show_header()
+
+        while True:
+            print("\n1. Edit details")
+            print("2. Delete user")
+
+            if selected_user[3] == "active":
+                print("3. Disable user")
+            else:
+                print("3. Re-enable user")
+
+            print("\nPress [B] to go back to the user list\n")
+
+            action = input("Choose an option (1-3): ").strip().lower()
+
+            if action == "b":
+                return False
+
+            elif action == "1":
+                show_users_for_edit(connection, selected_user)
+
+                # Load the user again so the name and status are up to date
+                for user in get_users():
+                    if user[0] == selected_user[0]:
+                        selected_user = user
+                show_header()
+
+            elif action == "2":
+                if show_delete_user(connection, selected_user):
+                    return True
+
+            elif action == "3":
+                if selected_user[3] == "active":
+                    if show_disable_user(connection, selected_user):
+                        return True
+                else:
+                    print("Re-enable is not connected yet.")
+
+            else:
+                print("Please enter 1, 2, 3 or B.")
+
+    show_paged_list(
+        load_items=get_users,
+        screen_title=f"{role.upper()}S",
+        column_titles=f"{'No':<5}{'Name':<25}{'Status'}",
+        make_row_text=show_row,
+        open_item=open_user,
+        item_name="user",
+        back_to="Manage Users"
+    )
+
+
+
+# Write the bookings as a list
+def format_booking_dates(bookings):
+    lines = []
+
+    for booking in bookings:
+        when = datetime.fromisoformat(booking[1])
+        lines.append(f"- {when:%A %d %B %Y} at {when:%H:%M}")
+
+    return "\n".join(lines)
+
+
+# Email the patient and the new MHWP about the new allocation
+def send_new_allocation_emails(
+    connection, patient_id, patient_name, mhwp_id, mhwp_name
+):
+    subject = "New Allocation Notification"
+
+    patient_body = (
+        f"You have been allocated to {mhwp_name}."
+    )
+    mhwp_body = (
+        f"The patient {patient_name} has been allocated to you."
+    )
+
+    update_email_table(connection, patient_id, subject, patient_body)
+    update_email_table(connection, mhwp_id, subject, mhwp_body)
+
+
+# Email the patient and the old MHWP about the cancelled bookings
+def send_allocation_change_emails(
+    connection, patient_id, patient_name,
+    old_mhwp_id, old_mhwp_name, cancelled, reallocated
+):
+    if reallocated:
+        reason = "of the reallocation"
+    else:
+        reason = "the patient's allocation was cancelled"
+
+    dates = format_booking_dates(cancelled)
+    subject = "Appointments Cancellation Notification"
+
+    patient_body = (
+        f"Your future booking(s) with {old_mhwp_name} were cancelled "
+        f"because {reason}.\n\nCancelled appointments:\n{dates}"
+    )
+    mhwp_body = (
+        f"Future booking(s) with your patient {patient_name} were cancelled "
+        f"because {reason}.\n\nCancelled appointments:\n{dates}"
+    )
+
+    update_email_table(connection, patient_id, subject, patient_body)
+    update_email_table(connection, old_mhwp_id, subject, mhwp_body)
+
+
+# Allocate or remove the allocation
+def change_allocation_for_patient(connection, patient):
+    patient_id = patient[0]
+    patient_name = patient[1]
+    status = patient[2]
+    current_name = patient[3]
+    current_id = patient[4]
+
+    if status != "active":
+        print(f"\n{patient_name} is disabled, re enable the user before any editing.")
+        return False
+
+    mhwps = get_active_mhwps(connection)
+
+    print("\n================================")
+    print("       CHANGE ALLOCATION")
+    print("================================")
+    print(f"\nPatient: {patient_name}")
+    print(f"Current MHWP: {current_name or 'None'}")
+
+    if not mhwps:
+        print("\nNo active MHWPs are available.")
+        return False
+
+    print("\nAvailable MHWPs:\n")
+
+    for number, mhwp in enumerate(mhwps, start=1):
+        marker = "  (current)" if mhwp[0] == current_id else ""
+        print(f"{number}. {mhwp[1]}{marker}")
+
+    print("\n- Select an MHWP to reallocate the patient")
+    print("▪ Press [R] to remove the current allocation")
+    print("▪ Press [B] to go back to the allocation list\n")
+
+    # Choose a new MHWP, remove the allocation, or cancel
+    while True:
+        choice = input(
+            f"Choose an MHWP (1-{len(mhwps)}), R or B: "
+        ).strip().lower()
+
+        if choice == "b":
+            print("Allocation not changed.")
+            return False
+
+        if choice == "r":
+            if current_id is None:
+                print(f"{patient_name} already has no MHWP.")
+                return False
+
+            new_id = None
+            new_name = None
+            break
+
+        if choice.isdigit() and 1 <= int(choice) <= len(mhwps):
+            mhwp = mhwps[int(choice) - 1]
+
+            if mhwp[0] == current_id:
+                print(f"{patient_name} is already allocated to {mhwp[1]}.")
+                return False
+
+            new_id = mhwp[0]
+            new_name = mhwp[1]
+            break
+
+        print(f"Please enter a number from 1 to {len(mhwps)}, R or B.")
+
+    # Show the change and ask the Admin to confirm
+    if new_id is None:
+        print(f"\n{patient_name}: {current_name} -> no MHWP")
+    else:
+        print(f"\n{patient_name}: {current_name or 'no MHWP'} -> {new_name}")
+
+    # Show the future bookings with the old MHWP that will be cancelled
+    if current_id is not None:
+        bookings = get_future_bookings_with_mhwp(
+            connection, patient_id, current_id
+        )
+
+        print(
+            f"\nThis will cancel {len(bookings)} future booking(s) "
+            f"with {current_name}."
+        )
+
+        if bookings:
+            print(format_booking_dates(bookings))
+            print(
+                f"A cancellation email will be sent to {patient_name} "
+                f"and {current_name}."
+            )
+
+    # Show who is told about the new allocation
+    if new_id is not None:
+        print(
+            f"\nAn allocation email will be sent to {patient_name} "
+            f"and {new_name}."
+        )
+
+    if not confirm_action(
+        "\nConfirm change? (y/n): ", back_to="the allocation list"
+    ):
+        print("Allocation not changed. No changes saved.")
+        return False
+
+    # Save the change
+    try:
+        success, cancelled = change_patient_allocation(
+            connection, patient_id, new_id
+        )
+    except (sqlite3.Error, ValueError) as error:
+        print(f"Change failed. No changes saved: {error}")
+        return False
+
+    if not success:
+        print("Change failed. Please check that both users are active.")
+        return False
+
+    if new_id is None:
+        print(f"Removed the MHWP from {patient_name}.")
+    else:
+        print(f"Successfully allocated {patient_name} to {new_name}.")
+
+    # Tell the patient and the old MHWP about the cancelled bookings
+    if cancelled:
+        print(f"Cancelled {len(cancelled)} future booking(s) with {current_name}.")
+
+        send_allocation_change_emails(
+            connection, patient_id, patient_name,
+            current_id, current_name, cancelled,
+            reallocated=new_id is not None
+        )
+
+    # Tell the patient and the new MHWP about the new allocation
+    if new_id is not None:
+        send_new_allocation_emails(
+            connection, patient_id, patient_name, new_id, new_name
+        )
+
+    return success
 
 
 # Display all patients and their allocated MHWPs
 def show_allocation_menu(connection):
-    patients = get_patients_for_allocation_menu(connection)
+    def get_patients():
+        return get_patients_for_allocation_menu(connection)
 
-    if not patients:
-        print("No patients found.")
-        return
+    def show_row(number, patient):
+        mhwp = patient[3] or "None"
+        return f"{number:<5}{patient[1]:<25}{patient[2]:<12}{mhwp}"
 
-    page_size = 10
-    page = 0
-    total_pages = (len(patients) + page_size - 1) // page_size
+    def change_allocation(patient):
+        change_allocation_for_patient(connection, patient)
 
-    while True:
-        start = page * page_size
-        current_patients = patients[start:start + page_size]
-
-        print("\n================================")
-        print("       MANAGE ALLOCATIONS")
-        print("================================")
-        print(f"Page {page + 1} of {total_pages}\n")
-
-        print(f"{'No':<5}{'Patient':<25}{'Status':<12}{'MHWP'}")
-
-        for number, patient in enumerate(current_patients, start=start + 1):
-            mhwp = patient[3] or "None"
-            print(f"{number:<5}{patient[1]:<25}{patient[2]:<12}{mhwp}")
-
-        print("\nN. Next page")
-        print("P. Previous page")
-        print("\nPress B to go back\n")
-
-        choice = input("Choose a patient number or N/P: ").strip().lower()
-
-        if choice == "n":
-            if page < total_pages - 1:
-                page += 1
-            else:
-                print("Already on the last page.")
-
-        elif choice == "p":
-            if page > 0:
-                page -= 1
-            else:
-                print("Already on the first page.")
-
-        elif choice == "b":
-            return
-
-        else:
-            print("Please enter N, P or B.")
+    show_paged_list(
+        load_items=get_patients,
+        screen_title="MANAGE ALLOCATIONS",
+        column_titles=f"{'No':<5}{'Patient':<25}{'Status':<12}{'MHWP'}",
+        make_row_text=show_row,
+        open_item=change_allocation,
+        item_name="patient",
+        back_to="the Admin menu"
+    )
 
 
 
@@ -719,7 +857,7 @@ def admin_menu(connection, admin_id):
                 )
 
 
-                print("\nPress B to go back\n")
+                print("\nPress [B] to go back to the Admin menu\n")
                 action = input("Choose an option (1-2): ").strip().lower()
 
                 if action == "1":
