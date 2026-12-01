@@ -609,9 +609,9 @@ def show_users_by_role(connection, role):
             print("\n================================")
             print(f"       {selected_user[1]}")
             print("================================")
-            print(f"Username: {selected_user[4]}")
-            print(f"Role: {selected_user[2]}")
-            print(f"Status: {selected_user[3]}")
+            print(f"{'Username:':<11}{selected_user[4]}")
+            print(f"{'Role:':<11}{selected_user[2]}")
+            print(f"{'Status:':<11}{selected_user[3]}")
 
         clear_screen()
         show_header()
@@ -627,7 +627,7 @@ def show_users_by_role(connection, role):
 
             print("\nPress [B] to go back to the user list\n")
 
-            action = input("Choose an option (1-3): ").strip().lower()
+            action = input("Choose an option [1-3] or [B]: ").strip().lower()
 
             if action == "b":
                 return False
@@ -807,42 +807,36 @@ def change_allocation_for_patient(connection, patient):
         print(f"Please enter a number from 1 to {len(mhwps)}, R or B.")
 
     # Show the change and ask the Admin to confirm
-    if new_id is None:
-        print(f"\n{patient_name}: {current_name} -> no MHWP")
-    else:
-        print(f"\n{patient_name}: {current_name or 'no MHWP'} -> {new_name}")
+    bookings = []
 
-    # Show the future bookings with the old MHWP that will be cancelled
+    # The future bookings with the old MHWP will be cancelled
     if current_id is not None:
         bookings = get_future_bookings_with_mhwp(
             connection, patient_id, current_id
         )
 
-        print(
-            f"\nThis will cancel {len(bookings)} future booking(s) "
-            f"with {current_name}."
-        )
+    print("\n================================")
+    print("       CONFIRM CHANGE")
+    print("================================")
+    print(f"Patient:  {patient_name}")
+    print(f"From:     {current_name or 'No MHWP'}")
+    print(f"To:       {new_name or 'No MHWP'}")
 
-        if bookings:
-            print(format_booking_dates(bookings))
-            print(
-                f"A cancellation email will be sent to {patient_name} "
-                f"and {current_name}."
-            )
+    if bookings:
+        print(f"\nBookings that will be cancelled ({len(bookings)}):")
+        print("  " + format_booking_dates(bookings).replace("\n", "\n  "))
+    elif current_id is not None:
+        print("\nNo future bookings will be cancelled.")
 
-    # Show who is told about the removed allocation
+    print("\nEmails that will be sent:")
+
+    if bookings:
+        print(f"  - Cancellation:    {patient_name}, {current_name}")
+
     if new_id is None:
-        print(
-            f"\nA removal email will be sent to {patient_name} "
-            f"and {current_name}."
-        )
-
-    # Show who is told about the new allocation
-    if new_id is not None:
-        print(
-            f"\nAn allocation email will be sent to {patient_name} "
-            f"and {new_name}."
-        )
+        print(f"  - Removal:         {patient_name}, {current_name}")
+    else:
+        print(f"  - New allocation:  {patient_name}, {new_name}")
 
     if not confirm_action(
         "\nConfirm change? (y/n): ", back_to="the allocation list"
