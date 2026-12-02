@@ -22,4 +22,5 @@ Brief:
 
 Email configuration: 
 Run export THERAPYLINK_SMTP_TOKEN="tmwyrwiptbxtmltm” in terminal 
+
 Amend the email address in sending_emails.py (line 14) to receive the Cancellation/Confirmation email
