@@ -18,8 +18,8 @@ from admin_db import (
     get_mhwp_patient_counts,
     get_mhwp_weekly_bookings,
     get_weekly_booking_totals,
-    get_users_for_disable,
     disable_user,
+    enable_user,
     get_disable_impact,
     delete_user
 )
@@ -146,8 +146,6 @@ def show_users_for_edit(connection, selected_user):
         print("This account is disabled and cannot be edited.")
         return
 
-    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
-    
     # Step 5 - Display fields that can be edited
     print("\nWhich detail would you like to edit?")
     print("1. Name")
@@ -279,7 +277,11 @@ def show_disable_user(connection, selected_user):
     print(f"\nDisabling {selected_user[1]} will:")
     print(f"- Cancel {len(bookings)} future booking(s)")
     print("- Record cancellation emails for both sides")
-    print(f"- Unallocate {len(patients)} patient(s): {names or 'None'}")
+
+    if selected_user[2] == "practitioner":
+        print(f"- Unallocate {len(patients)} patient(s): {names or 'None'}")
+    elif patients:
+        print("- Remove their allocation to an MHWP")
 
     confirmed = confirm_action("\nContinue? (y/n): ", back_to="the user menu")
 
@@ -301,6 +303,38 @@ def show_disable_user(connection, selected_user):
         print("Unable to disable this user.")
         return False
 
+
+
+# A5 - Re-enable the selected user
+def show_enable_user(connection, selected_user):
+    print("\n================================")
+    print("         RE-ENABLE USER")
+    print("================================")
+
+    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
+
+    print(f"\nRe-enabling {selected_user[1]} will:")
+    print("- Make the account active again")
+    print("- Not restore past allocations or cancelled bookings")
+
+    confirmed = confirm_action("\nContinue? (y/n): ", back_to="the user menu")
+
+    if not confirmed:
+        print("Action cancelled. No changes saved.")
+        return False
+
+    try:
+        success = enable_user(connection, selected_user[0])
+    except sqlite3.Error as error:
+        print(f"Unable to re-enable this user: {error}")
+        return False
+
+    if success:
+        print(f"Successfully re-enabled {selected_user[1]}.")
+        return True
+    else:
+        print("Unable to re-enable this user.")
+        return False
 
 
 def print_table(headers, rows):
@@ -617,7 +651,11 @@ def show_users_by_role(connection, role):
         show_header()
 
         while True:
-            print("\n1. Edit details")
+            if selected_user[3] == "active":
+                print("\n1. Edit details")
+            else:
+                print("\n1. Edit details (not available while disabled)")
+
             print("2. Delete user")
 
             if selected_user[3] == "active":
@@ -649,8 +687,12 @@ def show_users_by_role(connection, role):
                 if selected_user[3] == "active":
                     if show_disable_user(connection, selected_user):
                         return True
-                else:
-                    print("Re-enable is not connected yet.")
+                elif show_enable_user(connection, selected_user):
+                    # Load the user again so the status is up to date
+                    for user in get_users():
+                        if user[0] == selected_user[0]:
+                            selected_user = user
+                    show_header()
 
             else:
                 print("Please enter 1, 2, 3 or B.")
@@ -749,7 +791,7 @@ def change_allocation_for_patient(connection, patient):
     current_id = patient[4]
 
     if status != "active":
-        print(f"\n{patient_name} is disabled, re enable the user before any editing.")
+        print(f"\n{patient_name} is disabled. Re-enable the user before changing the allocation.")
         return False
 
     mhwps = get_active_mhwps(connection)
@@ -898,6 +940,9 @@ def show_allocation_menu(connection):
 
     def change_allocation(patient):
         change_allocation_for_patient(connection, patient)
+
+        # The list clears the screen next, so let the Admin read the result first
+        input("\nPress Enter to continue...")
 
     show_paged_list(
         load_items=get_patients,
