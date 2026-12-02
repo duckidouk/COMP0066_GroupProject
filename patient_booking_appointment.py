@@ -168,10 +168,14 @@ def show_month(connection, practitioner_id, patient_id, year, month, first_day, 
         (practitioner_id, month_start.isoformat(), month_end.isoformat()),
     ).fetchall()
     my_days = set() #USING A SET HERE SO WE DONT GET ANY DUPLICATES IN THE DAYS/TIMINGS
+    practitioner_days = set()
     for row in rows:
         day = datetime.datetime.fromisoformat(row["scheduled_time"]).day
+        practitioner_days.add(day)
         if row["patient_id"] == patient_id:
             my_days.add(day)
+
+    print(my_days)
 
     print(f"{calendar.month_name[month]} {year}".center(27))
     print("Mo  Tu  We  Th  Fr  Sa  Su")
@@ -187,7 +191,10 @@ def show_month(connection, practitioner_id, patient_id, year, month, first_day, 
             elif not (first_day <= datetime.date(year, month, day) <= last_day):
                 line += " .  "                            
             else:
-                mark = "*" if day in my_days else " "
+                if patient_id is None:
+                    mark = "*" if day in practitioner_days else " "
+                else:
+                    mark = "*" if day in my_days else " "
                 line += f"{day:>2}{mark} "
         print(line)
     print("* = includes your booking   . = not in your range") #PRINTING THE KEY FOR THE USER TO UNDERSTAND
@@ -311,6 +318,7 @@ def booking_flow(connection,patient_id):
 
         #print("Showing you Calendar for:",practitioner_name,'\n')
 
+        print("\n")
         if start_date.month == end_date.month:
             (show_month(connection,practitioner_id,patient_id,start_date.year,start_date.month,start_date,end_date))
         else: 
@@ -385,6 +393,11 @@ def cancel_appointment(connection, appointment_id, patient_id):
 #Show patients' upcoming and cancelled appointments in different sections 
 def booking_summary_flow(connection, patient_id):
     while True:
+        practitioner_id = get_practitioner_id(connection,patient_id)
+        today = datetime.date.today()
+        last_day = today + datetime.timedelta(days=30)
+        show_month(connection, practitioner_id, patient_id, today.year, today.month, today, last_day)
+       
         appointments = get_upcoming_appointments(connection, patient_id)
         if not appointments:
             print("\nYou have no appointments booked,requested or cancelled.")
@@ -424,13 +437,18 @@ def booking_summary_flow(connection, patient_id):
 
 #----------------- Running the Query / Testing ---------------------------------------------
 
-#ith closing(sqlite3.connect(DATABASE_PATH)) as connection:
+#with closing(sqlite3.connect(DATABASE_PATH)) as connection:
     #connection.row_factory = sqlite3.Row  # lets you use row["column_name"]
     #print(display_calendar(connection, 4))
     #(display_available_slots(connection,"mhwp1","2",date.today()+datetime.timedelta(1),date.today()+datetime.timedelta(2)))
-    #booking_flow(connection,4) 
+    #booking_flow(connection,5) 
     #appointment_menu(connection,1)
     #booking_summary_flow(connection,4) 
     #user = connection.execute("SELECT * FROM users WHERE user_id = ?", (4,)).fetchone()
     #patient_menu(connection,user)
     #appointment_menu(connection,4)
+    #patient_id = 87
+    #practitioner_id = get_practitioner_id(connection,int(patient_id))
+    #today = datetime.date.today()
+    #last_day = today + datetime.timedelta(days=30)
+    #show_month(connection, 2, 87, today.year, today.month, today, last_day)
