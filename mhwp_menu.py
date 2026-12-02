@@ -200,6 +200,7 @@ class mhwp:
 
             today = datetime.date.today()
             last_day = today + datetime.timedelta(days=30)
+            print("\n")
             show_month(self.connection, self.practitioner_id, None, today.year, today.month, today, last_day)
             if last_day.month != today.month:
                 show_month(self.connection, self.practitioner_id, None, last_day.year, last_day.month, today, last_day)
@@ -564,22 +565,3 @@ class mhwp:
 
 
 
-
-    #
-    #         choice = input("Enter a number to cancel that appointment, or B to go back: ").strip()
-    #         if choice.lower() in ('b', 'back'):
-    #             return
-    #         if not (choice.isdigit() and int(choice) in numbered):
-    #             print(f"Please enter a number between 1 and {len(numbered)}, or B.")
-    #             continue
-    #
-    #         if not user_confirmation("Cancel this appointment?"):
-    #             print("Nothing was cancelled.")
-    #             continue
-    #         if cancel_appointment(connection, numbered[int(choice)], patient_id):
-    #             print("Your appointment has been cancelled. A confirmation email has been sent.")
-    #         else:
-    #             print("That appointment could not be cancelled.")
-
-    #cursor.close()
-    #connection.close()

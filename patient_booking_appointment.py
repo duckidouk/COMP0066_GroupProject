@@ -175,8 +175,6 @@ def show_month(connection, practitioner_id, patient_id, year, month, first_day, 
         if row["patient_id"] == patient_id:
             my_days.add(day)
 
-    print(my_days)
-
     print(f"{calendar.month_name[month]} {year}".center(27))
     print("Mo  Tu  We  Th  Fr  Sa  Su")
     for week in calendar.monthcalendar(year, month):      
@@ -197,7 +195,11 @@ def show_month(connection, practitioner_id, patient_id, year, month, first_day, 
                     mark = "*" if day in my_days else " "
                 line += f"{day:>2}{mark} "
         print(line)
-    print("* = includes your booking   . = not in your range") #PRINTING THE KEY FOR THE USER TO UNDERSTAND
+
+    if patient_id is None:
+        print("* = confirmed/requested bookings") 
+    else: 
+        print("* = confirmed/requested bookings   . = not in your range")
 
 #ABOVE WAS TO SHOW THE CALENDAR (ONLY FOR AESTHETICS AND TO SHOW A CALENDAR)
 #THE ACTUAL BOOKING OF APPOINTMENTS IS DONE USING THE DISPLAY_AVAILABLE_SLOTS FUNCTION
