@@ -1,16 +1,6 @@
 import sqlite3
-import os
 
-DATABASE_PATH = "therapy_link.db"
-if os.path.exists(DATABASE_PATH):
-    os.remove(DATABASE_PATH)
-
-conn = sqlite3.connect(DATABASE_PATH)
-cursor = conn.cursor()
-
-conn.execute("PRAGMA foreign_keys = ON;")
-
-conn.executescript("""
+SCHEMA_SQL = """
 
     CREATE TABLE IF NOT EXISTS users (
         user_id        INTEGER PRIMARY KEY,
@@ -220,9 +210,14 @@ conn.executescript("""
         sent_at     TEXT NOT NULL
     );
 
+"""
 
 
-""")
+def initialize_schema(connection: sqlite3.Connection) -> None:
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.executescript(SCHEMA_SQL)
 
-conn.commit()
-conn.close()
+
+if __name__ == "__main__":
+    with sqlite3.connect("therapy_link.db") as connection:
+        initialize_schema(connection)

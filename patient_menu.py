@@ -48,21 +48,28 @@ def log_journal_entry(connection: sqlite3.Connection, patient_id: int) -> None:
             continue
 
         created_at = datetime.now().isoformat(timespec="seconds")
-        cursor = connection.execute(
-            """
-            INSERT INTO journal_entries (patient_id, content, created_at)
-            VALUES (?, ?, ?)
-            """,
-            (patient_id, content, created_at),
-        )
         warning_detected = contains_suicide_warning_language(content)
-        if warning_detected:
-            create_suicide_warning_alert(
-                connection,
-                patient_id,
-                journal_entry_id=cursor.lastrowid,
+        try:
+            with connection:
+                cursor = connection.execute(
+                    """
+                    INSERT INTO journal_entries (patient_id, content, created_at)
+                    VALUES (?, ?, ?)
+                    """,
+                    (patient_id, content, created_at),
+                )
+                if warning_detected:
+                    create_suicide_warning_alert(
+                        connection,
+                        patient_id,
+                        journal_entry_id=cursor.lastrowid,
+                    )
+        except sqlite3.Error:
+            print(
+                "Your journal entry could not be saved due to a database error. Please try again."
             )
-        connection.commit()
+            return
+
         formatted_timestamp = datetime.fromisoformat(created_at).strftime(
             "%Y-%m-%d %H:%M:%S"
         )
@@ -107,67 +114,81 @@ def edit_personal_details(connection: sqlite3.Connection, patient_id: int) -> No
         )
         choice = input("Choose an option (1-4): ").strip()
 
-        match choice:
-            case "1":
-                value = prompt_until_valid(
-                    "New name",
-                    is_valid_name,
-                    "\nPlease enter a name containing letters; use only spaces or - ' . as punctuation.\n",
-                )
-                if value is None:
+        try:
+            match choice:
+                case "1":
+                    value = prompt_until_valid(
+                        "New name",
+                        is_valid_name,
+                        "\nPlease enter a name containing letters; use only spaces or - ' . as punctuation.\n",
+                    )
+                    if value is None:
+                        continue
+                    with connection:
+                        connection.execute(
+                            "UPDATE users SET name = ? WHERE user_id = ?",
+                            (value, patient_id),
+                        )
+                case "2":
+                    value = prompt_until_valid(
+                        "New email address",
+                        is_valid_email,
+                        "\nPlease enter a valid email address.\n",
+                    )
+                    if value is None:
+                        continue
+                    email_exists = connection.execute(
+                        """
+                        SELECT 1
+                        FROM users
+                        WHERE email = ? COLLATE NOCASE AND user_id != ?
+                        LIMIT 1
+                        """,
+                        (value, patient_id),
+                    ).fetchone()
+                    if email_exists is not None:
+                        print("That email address is already registered.")
+                        continue
+                    with connection:
+                        connection.execute(
+                            "UPDATE users SET email = ? WHERE user_id = ?",
+                            (value, patient_id),
+                        )
+                case "3":
+                    value = prompt_until_valid(
+                        "New emergency contact email address",
+                        is_valid_email,
+                        "Please enter a valid email address.",
+                    )
+                    if value is None:
+                        continue
+                    with connection:
+                        connection.execute(
+                            """
+                            INSERT INTO patient_profiles (patient_id, emergency_contact_email)
+                            VALUES (?, ?)
+                            ON CONFLICT(patient_id) DO UPDATE
+                            SET emergency_contact_email = excluded.emergency_contact_email
+                            """,
+                            (patient_id, value),
+                        )
+                case "4":
+                    return
+                case _:
+                    print("Please enter a number from 1 to 4.")
                     continue
-                connection.execute(
-                    "UPDATE users SET name = ? WHERE user_id = ?",
-                    (value, patient_id),
-                )
-            case "2":
-                value = prompt_until_valid(
-                    "New email address",
-                    is_valid_email,
-                    "\nPlease enter a valid email address.\n",
-                )
-                if value is None:
-                    continue
-                email_exists = connection.execute(
-                    """
-                    SELECT 1
-                    FROM users
-                    WHERE email = ? COLLATE NOCASE AND user_id != ?
-                    LIMIT 1
-                    """,
-                    (value, patient_id),
-                ).fetchone()
-                if email_exists is not None:
-                    print("That email address is already registered.")
-                    continue
-                connection.execute(
-                    "UPDATE users SET email = ? WHERE user_id = ?",
-                    (value, patient_id),
-                )
-            case "3":
-                value = prompt_until_valid(
-                    "New emergency contact email address",
-                    is_valid_email,
-                    "Please enter a valid email address.",
-                )
-                if value is None:
-                    continue
-                connection.execute(
-                    """
-                    INSERT INTO patient_profiles (patient_id, emergency_contact_email)
-                    VALUES (?, ?)
-                    ON CONFLICT(patient_id) DO UPDATE
-                    SET emergency_contact_email = excluded.emergency_contact_email
-                    """,
-                    (patient_id, value),
-                )
-            case "4":
-                return
-            case _:
-                print("Please enter a number from 1 to 4.")
-                continue
+        except sqlite3.IntegrityError:
+            if choice == "2":
+                print("That email address is already registered.")
+            else:
+                print("Your details could not be updated because the database rejected the change.")
+            continue
+        except sqlite3.Error:
+            print(
+                "Your details could not be updated due to a database error. Please try again."
+            )
+            continue
 
-        connection.commit()
         print("Your details have been updated.")
 
 

@@ -5,6 +5,9 @@ from datetime import datetime
 
 from utils import is_valid_email, is_valid_name
 
+PRACTITIONER_REGISTRATION_PASSCODE = "BEST_DOCTOR"
+MAX_DATE_OF_BIRTH_AGE_YEARS = 200
+
 
 def username_exists(connection, username):
     return connection.execute(
@@ -20,14 +23,23 @@ def email_exists(connection, email):
     ).fetchone() is not None
 
 
-def _is_valid_date_of_birth(date_of_birth):
-    if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date_of_birth) is None:
+def _is_valid_date_of_birth(date_of_birth: str) -> bool:
+    if not isinstance(date_of_birth, str) or re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date_of_birth
+    ) is None:
         return False
     try:
-        datetime.strptime(date_of_birth, "%Y-%m-%d")
+        birth_date = datetime.strptime(date_of_birth, "%Y-%m-%d").date()
     except ValueError:
         return False
-    return True
+
+    today = datetime.now().date()
+    earliest_year = today.year - MAX_DATE_OF_BIRTH_AGE_YEARS
+    try:
+        earliest_date = today.replace(year=earliest_year)
+    except ValueError:
+        earliest_date = today.replace(year=earliest_year, day=28)
+    return earliest_date <= birth_date <= today
 
 
 def login(connection):
@@ -111,7 +123,10 @@ def register(connection):
         date_of_birth = input("\nDate of birth (YYYY-MM-DD): ").strip()
         if _is_valid_date_of_birth(date_of_birth):
             break
-        print("\nPlease enter a valid date in YYYY-MM-DD format.")
+        print(
+            "\nEnter a valid date in YYYY-MM-DD format, no more than "
+            "200 years ago and not in the future."
+        )
 
     while True:
         email = input("\nEmail: ").strip()
@@ -124,15 +139,19 @@ def register(connection):
 
     print("\nChoose a role:\n"
           "1. Patient\n"
-          "2. Practitioner\n"
-          "3. Admin")
-    roles = {"1": "patient", "2": "practitioner", "3": "admin"}
+          "2. Practitioner")
+    roles = {"1": "patient", "2": "practitioner"}
     while True:
-        role_choice = input("\nRole (1-3): ").strip()
+        role_choice = input("\nRole (1-2): ")
         if role_choice in roles:
             role = roles[role_choice]
+            if role == "practitioner":
+                passcode = getpass.getpass("\nPractitioner registration passcode: ")
+                if passcode != PRACTITIONER_REGISTRATION_PASSCODE:
+                    print("\nIncorrect practitioner passcode. Please choose a role again.")
+                    continue
             break
-        print("\nPlease choose 1, 2, or 3.")
+        print("\nPlease choose 1 or 2.")
 
     emergency_contact_email = None
     if role == "patient":
@@ -147,32 +166,37 @@ def register(connection):
 
     created_at = datetime.now().isoformat(timespec="seconds")
     try:
-        cursor = connection.execute(
-            """
-            INSERT INTO users
-                (username, password, name, email, gender, date_of_birth, role, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-            """,
-            (username, password, name, email, gender, date_of_birth, role, created_at),
-        )
-        if role == "patient":
-            connection.execute(
+        with connection:
+            cursor = connection.execute(
                 """
-                INSERT INTO patient_profiles (patient_id, emergency_contact_email)
-                VALUES (?, ?);
+                INSERT INTO users
+                    (username, password, name, email, gender, date_of_birth, role, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
                 """,
-                (cursor.lastrowid, emergency_contact_email),
+                (username, password, name, email, gender, date_of_birth, role, created_at),
             )
-        connection.commit()
+            if role == "patient":
+                connection.execute(
+                    """
+                    INSERT INTO patient_profiles (patient_id, emergency_contact_email)
+                    VALUES (?, ?);
+                    """,
+                    (cursor.lastrowid, emergency_contact_email),
+                )
     except sqlite3.IntegrityError:
-        connection.rollback()
         if username_exists(connection, username):
-            print("\nThat username is already taken.")
+            print("\nThat username is already taken.\n")
         elif email_exists(connection, email):
-            print("\nThat email address is already registered.")
+            print("\nThat email address is already registered.\n")
         else:
             raise
         return
+    except sqlite3.Error:
+        print(
+            "\nRegistration could not be completed due to a database error. "
+            "Please try again.\n"
+        )
+        return None
 
     print(f"\nRegistration successful. Welcome, {name}!\n")
 

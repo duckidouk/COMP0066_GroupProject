@@ -2,7 +2,8 @@
 import sqlite3
 import datetime
 from patient_booking_appointment import user_confirmation
-
+from sending_emails import send_out_email
+from patient_booking_appointment import show_month,user_confirmation
 DATABASE_PATH = "therapy_link.db"
 
 connection = sqlite3.connect(DATABASE_PATH)
@@ -153,12 +154,7 @@ class mhwp:
                print('Please press b to return: ')
                continue
     def cancel_appointment(self, appointment_id):
-        #Cancel one of the patient's own appointments and write an email to the patient and the MHWP.
-        #Returns True if it was cancelled, False if there was nothing to cancel
-        #THIS SECTION WOULD NEED TO BE COORDINATED WITH THE MHWP GROUP --> We need to make sure that the cancelled ones are shown as free slots.
-        # + Need to check that when a practioner makes a change to the status (i.e confirms it) it shows up correctly under Booking Summary
         connection = self.connection
-
         with connection:
             cursor = connection.execute(
                 """
@@ -169,25 +165,6 @@ class mhwp:
             )
             if cursor.rowcount == 0:
                 return False
-            appointment = connection.execute(
-                "SELECT patient_id, scheduled_time FROM appointments WHERE appointment_id = ?",
-                (appointment_id,),
-            ).fetchone()
-            when = datetime.datetime.fromisoformat(appointment["scheduled_time"])
-            sent_at = datetime.datetime.now().isoformat(timespec="seconds")
-            for user_id in (appointment["patient_id"], self.practitioner_id):
-                user = connection.execute(
-                    "SELECT email FROM users WHERE user_id = ?", (user_id,)
-                ).fetchone()
-                connection.execute(
-                    """
-                    INSERT INTO emails (to_user_id, to_address, subject, body, sent_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (user_id, user["email"], "Appointment cancelled",
-                    f"The appointment on {when:%A %d %B} at {when:%H:%M} has been cancelled.",
-                    sent_at),
-                )
         return True
 
     def confirm_appointment(self, appointment_id):
@@ -203,25 +180,6 @@ class mhwp:
             )
             if cursor.rowcount == 0:
                 return False
-            appointment = connection.execute(
-                "SELECT patient_id, scheduled_time FROM appointments WHERE appointment_id = ?",
-                (appointment_id,),
-            ).fetchone()
-            when = datetime.datetime.fromisoformat(appointment["scheduled_time"])
-            sent_at = datetime.datetime.now().isoformat(timespec="seconds")
-            for user_id in (appointment["patient_id"], self.practitioner_id):
-                user = connection.execute(
-                    "SELECT email FROM users WHERE user_id = ?", (user_id,)
-                ).fetchone()
-                connection.execute(
-                    """
-                    INSERT INTO emails (to_user_id, to_address, subject, body, sent_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (user_id, user["email"], "Appointment cancelled",
-                    f"The appointment on {when:%A %d %B} at {when:%H:%M} has been cancelled.",
-                    sent_at),
-                )
         return True
 
 
@@ -240,16 +198,37 @@ class mhwp:
                 self.b_for_return()
                 return
 
-            print("\nYour upcoming appointments:")
-            numbered = {}
-            for number, row in enumerate(appointments, start=1):
-                when = datetime.datetime.fromisoformat(row["scheduled_time"])
-                print(
-                    f"  {number}. {when:%a %d %B at %H:%M} "
-                    f"with {row['patient_name']} - {row['status']}"
-                )
-                numbered[str(number)] = row
+            today = datetime.date.today()
+            last_day = today + datetime.timedelta(days=30)
+            print("\n")
+            show_month(self.connection, self.practitioner_id, None, today.year, today.month, today, last_day)
+            if last_day.month != today.month:
+                show_month(self.connection, self.practitioner_id, None, last_day.year, last_day.month, today, last_day)
 
+            groups = (
+                ("Confirmed Bookings", [r for r in appointments if r["status"] == "confirmed"], True),
+                ("Requested Bookings", [r for r in appointments if r["status"] == "requested"], True),
+                ("Cancelled Bookings", [r for r in appointments if r["status"] == "cancelled"], False),
+            )
+            numbered = {}
+            number = 1
+            for title, group, can_act in groups:
+                print(f"\n{title}:")
+                if not group:
+                    print("  None")
+                for row in group:
+                    when = datetime.datetime.fromisoformat(row["scheduled_time"])
+                    if can_act:
+                        print(f"  {number}. {when:%a %d %B at %H:%M} with {row['patient_name']}")
+                        numbered[str(number)] = row
+                        number += 1
+                    else:
+                        print(f"     {when:%a %d %B at %H:%M} with {row['patient_name']}")
+            print()
+
+            if not numbered:
+                self.b_for_return()
+                return
 
             while True:
                 choice = input("Enter an appointment number or B to go back: ").strip().lower()
@@ -285,9 +264,11 @@ class mhwp:
             if action == "confirm":
                 updated = self.confirm_appointment(appointment_id)
                 new_status = "confirmed"
+                send_out_email(self.connection, appointment_id, 'confirmation')
             else:
                 updated = self.cancel_appointment(appointment_id)
                 new_status = "cancelled"
+                send_out_email(self.connection, appointment_id, 'cancellation')
 
             if updated:
                 print(f"Appointment {new_status}.")
@@ -584,24 +565,3 @@ class mhwp:
 
 
 
-
-
-
-    #
-    #         choice = input("Enter a number to cancel that appointment, or B to go back: ").strip()
-    #         if choice.lower() in ('b', 'back'):
-    #             return
-    #         if not (choice.isdigit() and int(choice) in numbered):
-    #             print(f"Please enter a number between 1 and {len(numbered)}, or B.")
-    #             continue
-    #
-    #         if not user_confirmation("Cancel this appointment?"):
-    #             print("Nothing was cancelled.")
-    #             continue
-    #         if cancel_appointment(connection, numbered[int(choice)], patient_id):
-    #             print("Your appointment has been cancelled. A confirmation email has been sent.")
-    #         else:
-    #             print("That appointment could not be cancelled.")
-
-    cursor.close()
-    connection.close()

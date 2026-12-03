@@ -6,9 +6,27 @@ from mhwp_menu import mhwp_menu
 from admin_menu import admin_menu
 from mood import ensure_daily_mood_entry
 from patient_menu import patient_menu
+from sample_data import seed_sample_data
+from schema import initialize_schema
 
 DATABASE_PATH = "therapy_link.db"
 #REMEMBER TO ENTER THE SMTP TOKEN TO ENSURE THAT YOU CAN SEND THE EMAIL TO THE PATIENT AND RECEIPIENT
+
+
+def initialize_database_if_needed():
+    with sqlite3.connect(DATABASE_PATH) as connection:
+        users_table = connection.execute(
+            """
+            SELECT 1 FROM sqlite_master
+            WHERE type = 'table' AND name = 'users'
+            """
+        ).fetchone()
+        if users_table is None:
+            initialize_schema(connection)
+        user_count = connection.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+    if user_count == 0:
+        seed_sample_data()
 
 
 def run_user_menu(connection, user):
@@ -27,6 +45,8 @@ def run_user_menu(connection, user):
 
 
 def main():
+    initialize_database_if_needed()
+
     with closing(sqlite3.connect(DATABASE_PATH)) as connection:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")

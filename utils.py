@@ -1,4 +1,10 @@
+import os
 import re
+
+
+# Clear the terminal so each screen starts clean
+def clear_screen():
+    os.system("cls" if os.name == "nt" else "clear")
 
 
 def is_valid_email(email: str) -> bool:
