@@ -211,7 +211,7 @@ def patient_menu(connection,patient_id) -> None:
             case "4":
                  appointment_menu(connection,patient_id)
             case "5":
-                patient_resources(connection)
+                patient_resources(connection, patient_id)
             case "6":
                 email_list(connection,patient_id)
             case "7":

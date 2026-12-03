@@ -195,6 +195,21 @@ conn.executescript("""
         PRIMARY KEY (resource_id, emotion_id)
     );
 
+    -- Meditations an MHWP recommends to a patient (innovation feature).
+    -- The same resource cannot be prescribed to the same patient twice.
+    CREATE TABLE IF NOT EXISTS prescribed_resources (
+        prescription_id INTEGER PRIMARY KEY,
+        patient_id      INTEGER NOT NULL
+            REFERENCES users(user_id) ON DELETE CASCADE,
+        resource_id     INTEGER NOT NULL
+            REFERENCES resources(resource_id) ON DELETE CASCADE,
+        practitioner_id INTEGER
+            REFERENCES users(user_id) ON DELETE SET NULL,
+        note            TEXT,
+        prescribed_at   TEXT NOT NULL,
+        UNIQUE (patient_id, resource_id)
+    );
+
     CREATE TABLE IF NOT EXISTS emails (
         email_id    INTEGER PRIMARY KEY,
         to_user_id  INTEGER
