@@ -59,21 +59,30 @@ def ensure_daily_mood_entry(connection: sqlite3.Connection, patient_id: int) -> 
         print("\nPlease enter a comment with at least 3 characters.\n")
 
     created_at = datetime.now().isoformat(timespec="seconds")
-    cursor = connection.execute(
-        """
-        INSERT INTO mood_entries (patient_id, score, comment, created_at)
-        VALUES (?, ?, ?, ?)
-        """,
-        (patient_id, score, comment, created_at),
-    )
     warning_detected = contains_suicide_warning_language(comment)
-    if warning_detected:
-        create_suicide_warning_alert(
-            connection,
-            patient_id,
-            mood_entry_id=cursor.lastrowid,
+
+    try:
+        with connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO mood_entries (patient_id, score, comment, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (patient_id, score, comment, created_at),
+            )
+            if warning_detected:
+                create_suicide_warning_alert(
+                    connection,
+                    patient_id,
+                    mood_entry_id=cursor.lastrowid,
+                )
+    except sqlite3.Error:
+        print(
+            "\nYour mood entry could not be saved due to a database error. "
+            "Please try again.\n"
         )
-    connection.commit()
+        return
+
     print(
         "\nYour mood entry has been saved.\n"
         f"\nMood score: {score} - {MOOD_DESCRIPTORS[score]}\n"
