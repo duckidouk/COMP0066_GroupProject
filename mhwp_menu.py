@@ -1,9 +1,8 @@
-# after login -- the menu should appear
 import sqlite3
 import datetime
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
-from patient_booking_appointment import show_month,user_confirmation
+from patient_booking_appointment import show_month
 DATABASE_PATH = "therapy_link.db"
 
 connection = sqlite3.connect(DATABASE_PATH)
@@ -23,7 +22,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             "3. Add to a patient record\n"
             "4. Log out\n"
         )
-        choice = input("Choose an option (1-4): ").strip()
+        choice = input("Choose an option (1-4): \n").strip()
 
         match choice:
 
@@ -31,19 +30,28 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                 try:
                     practitioner.calendar_flow()
                 except TypeError:
-                    print("There is a type error, expecting tuple. Contact DB administraror")
+                    print("There is a type error, expecting tuple. Contact DB administraror. \n")
                 except Exception as e:
-                    print(f"an error occured: {e}")
+                    print(f"an error occured: {e} \n")
 
             case "2":
-                practitioner.patient_dashboard()
+                try:
+                    practitioner.patient_dashboard()
+                except Exception as e:
+                    print(f"an error occured: {e} \n")
 
             case "3":
-                practitioner.patient_record_flow()
+                try:
+                    practitioner.patient_record_flow()
+                except Exception as e:
+                    print(f"an error occured: {e} \n")
 
             case "4":
-                print("You have been logged out.")
-                return
+                try:
+                    print("You have been logged out. \n")
+                    return
+                except Exception as e:
+                    print(f"Error: {e}")
 
             case _:
                 print("please print a number between 1-4: \n")
@@ -61,72 +69,85 @@ class mhwp:
         self.connection = connection
 
     def patient_dashboard(self):
-        print("Here is your patient dashboard:\n")
-
-        connection = sqlite3.connect(DATABASE_PATH)
-        cursor = connection.cursor()
-
-        dashboard_detail = cursor.execute('''
-            SELECT pp.patient_id,
-            u.name as patient_name,
-            me.comment,
-            me.score,
-            me.created_at
-            FROM patient_profiles AS pp
-            JOIN users AS u
-                ON u.user_id = pp.patient_id
-            LEFT JOIN mood_entries AS me
-                ON me.patient_id = pp.patient_id
-            WHERE pp.assigned_practitioner_id = ?
-            ORDER BY
-                u.name,
-                pp.patient_id,
-                datetime(me.created_at),
-                me.mood_entry_id;''',
-            (self.practitioner_id,)
-        )
-
-        print("================================\n"
-             "        PATIENT DASHBOARD\n"
-             "================================\n"
-             "Mood Scale: 1 = best, 6 = worst"
-
-        )
-
-
-
-        #SHOWING DA PATIENTS
-
-
-
-        rows = cursor.fetchall()
-        for row in rows:
-            patient_id, patient_name, comment, score, created_at = row
+        while True:
+            patients = self.get_assigned_patients()
 
             print(
-                "\n==========================================="
-                f"\nPatient: {patient_name}"
-                f"\nMood: {score}/6"
-                f"\nComment: {comment}"
-                f"\nDate: {created_at}"
-                "\n===========================================\n"
+                "\n================================\n"
+                "        YOUR PATIENTS\n"
+                "================================\n")
 
+            if not patients:
+                print("You have no assigned patients.")
+                self.b_for_return()
+                return
+
+            numbered = {}
+
+            for number, patient in enumerate(patients, start=1):
+                print(f"{number}. {patient['patient_name']}")
+                numbered[str(number)] = patient
+
+            choice = input(
+                "\nEnter a patient number or B to go back: "
+            ).strip().lower()
+
+            if choice == "b":
+                return
+
+            if choice not in numbered:
+                print("Please enter a valid patient number.")
+                continue
+
+            patient = numbered[choice]
+
+            self.show_patient_moods(
+                patient["patient_id"],
+                patient["patient_name"]
             )
+
+    def show_patient_moods(self, patient_id, patient_name):
+        rows = self.connection.execute(
+            """
+            SELECT me.comment, me.score, me.created_at
+            FROM mood_entries AS me
+            JOIN patient_profiles AS pp
+                ON pp.patient_id = me.patient_id
+            WHERE pp.assigned_practitioner_id = ?
+                AND pp.patient_id = ?
+            ORDER BY datetime(me.created_at), me.mood_entry_id
+            """,
+            (self.practitioner_id, patient_id)
+        ).fetchall()
+
+        print(
+            "\n================================\n"
+            f"MOOD DASHBOARD: {patient_name}\n"
+            "================================\n"
+        )
+        print("Mood Scale: 1 = best, 6 = worst\n")
+
+        if not rows:
+            print("\nThis patient has no mood entries yet.")
+
+        for row in rows:
+            print(
+                "\n==========================================="
+                f"\nMood: {row['score']}/6"
+                f"\nComment: {row['comment']}"
+                f"\nDate: {row['created_at']}"
+                "\n===========================================\n"
+            )
+
         self.b_for_return()
-
-
 
         cursor.close()
         connection.close()
-#
-#     def calendar_show(self):
-#         connection = sqlite3.connect(DATABASE_PATH)
-#         cursor = connection.cursor()
+
 
 
     def get_upcoming_appointments(self):
-        # connection = sqlite3.connect(DATABASE_PATH)
-        # cursor = connection.cursor()
+
 
         """The practitioner future appointments, earliest first as a list of Rows."""
         return self.connection.execute(
@@ -562,6 +583,3 @@ class mhwp:
                     break
                 else:
                     print("Please enter 1, 2, 3 or b.")
-
-
-
