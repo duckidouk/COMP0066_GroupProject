@@ -9,11 +9,6 @@ Emotions are manually linked to resources.
 
 import sqlite3
 
-conn = sqlite3.connect("therapy_link.db")
-cursor = conn.cursor()
-
-conn.execute("PRAGMA foreign_keys = ON;") 
-
 # Keyword search also matches these descriptions, so they include the everyday
 # words patients are likely to type (e.g. "stressed", "anxious", "depressed").
 emotions = [
@@ -140,27 +135,29 @@ sample_prescriptions = [
     ("patient3", "mhwp3", "Self-Compassion Break", "Once a day, ideally in the morning.", "2026-11-23T09:30:00"),
 ]
 
-# Update descriptions of existing emotions so changes here reach an existing database.
-conn.executemany("""INSERT INTO emotions(name, description) VALUES(?,?)
+def seed_resources(connection):
+    # Update descriptions of existing emotions so changes here reach an existing database.
+    connection.executemany("""INSERT INTO emotions(name, description) VALUES(?,?)
     ON CONFLICT(name) DO UPDATE SET description = excluded.description
 """,emotions)
-conn.executemany("INSERT OR IGNORE INTO resources(name, url) VALUES(?,?)",resources)
-conn.executemany("""INSERT OR IGNORE INTO resource_emotions(resource_id, emotion_id) 
+    connection.executemany("INSERT OR IGNORE INTO resources(name, url) VALUES(?,?)",resources)
+    connection.executemany("""INSERT OR IGNORE INTO resource_emotions(resource_id, emotion_id) 
     SELECT resources.resource_id, emotions.emotion_id
     FROM resources, emotions
     WHERE resources.name = ? AND emotions.name = ?
 """,resource_emotions)
 
-# Only inserted when the sample users exist, so run sample_data.py first.
-conn.executemany("""INSERT OR IGNORE INTO prescribed_resources
-        (patient_id, practitioner_id, resource_id, note, prescribed_at)
-    SELECT patients.user_id, practitioners.user_id, resources.resource_id, ?, ?
+    # Only inserted when the sample users exist, so run sample_data.py first.
+    connection.executemany("""INSERT OR IGNORE INTO prescribed_resources
+        (patient_id, practitioner_id, resource_id, note, prescribed_at, source)
+    SELECT patients.user_id, practitioners.user_id, resources.resource_id, ?, ?, 'practitioner'
     FROM users AS patients, users AS practitioners, resources
     WHERE patients.username = ? AND practitioners.username = ? AND resources.name = ?
 """,[(note, prescribed_at, patient, practitioner, resource)
      for patient, practitioner, resource, note, prescribed_at in sample_prescriptions])
 
-                                                           
-conn.commit()
 
-conn.close()
+if __name__ == "__main__":
+    with sqlite3.connect("therapy_link.db") as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        seed_resources(connection)

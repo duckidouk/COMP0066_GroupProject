@@ -1,3 +1,12 @@
+from datetime import datetime
+import shutil
+import textwrap
+
+
+MAX_AUTOMATIC_RECOMMENDATIONS = 3
+RESOURCE_PAGE_SIZE = 3
+
+
 # Keyword search splits the input into words and scores every resource:
 # a word in the resource name scores 3, in an emotion name 2, in an emotion description 1.
 # Results are shown with the highest score first.
@@ -97,10 +106,65 @@ def search_resources(connection, search_words):
     results.sort(key=lambda result: (-result[0], result[1]))
     return [(name, url) for score, name, url in results]
 
+def recommend_automatic_resources(
+    connection,
+    patient_id,
+    text,
+):
+    search_words = get_search_words(text)
+    if not search_words:
+        return 0
+
+    matches = search_resources(connection, search_words)[:MAX_AUTOMATIC_RECOMMENDATIONS]
+    if not matches:
+        return 0
+
+    recommended_at = datetime.now().isoformat(timespec="seconds")
+    inserted = 0
+    with connection:
+        for _, url in matches:
+            cursor = connection.execute(
+                """
+                INSERT OR IGNORE INTO prescribed_resources
+                    (patient_id, resource_id, practitioner_id, note,
+                     prescribed_at, source)
+                SELECT ?, resources.resource_id, NULL, NULL, ?, 'automatic'
+                FROM resources
+                WHERE resources.url = ?
+                """,
+                (patient_id, recommended_at, url),
+            )
+            inserted += cursor.rowcount
+    return inserted
+
+def get_unread_recommendation_count(connection, patient_id):
+    row = connection.execute(
+        """
+        SELECT COUNT(*)
+        FROM prescribed_resources
+        WHERE patient_id = ? AND read_at IS NULL
+        """,
+        (patient_id,),
+    ).fetchone()
+    return row[0]
+
+def mark_recommendations_read(connection, patient_id):
+    read_at = datetime.now().isoformat(timespec="seconds")
+    with connection:
+        cursor = connection.execute(
+            """
+            UPDATE prescribed_resources
+            SET read_at = ?
+            WHERE patient_id = ? AND read_at IS NULL
+            """,
+            (read_at, patient_id),
+        )
+    return cursor.rowcount
+
 def get_prescribed_resources(connection, patient_id):
     return connection.execute("""
         SELECT resources.name, resources.url, users.name, prescribed_resources.note,
-               prescribed_resources.prescribed_at
+               prescribed_resources.prescribed_at, prescribed_resources.source
         FROM prescribed_resources
         JOIN resources ON prescribed_resources.resource_id = resources.resource_id
         LEFT JOIN users ON prescribed_resources.practitioner_id = users.user_id
@@ -110,22 +174,31 @@ def get_prescribed_resources(connection, patient_id):
 
 def show_prescribed_resources(connection, patient_id):
     prescribed = get_prescribed_resources(connection, patient_id)
-    print("\nMeditations recommended by your practitioner")
+    if prescribed:
+        mark_recommendations_read(connection, patient_id)
+    print("\nRecommended resources")
     if prescribed == []:
-        print("\nYour practitioner has not recommended any meditations yet.")
+        print("\nThere are no recommended resources yet.")
+        while True:
+            choice = input('\nType "b" to go back to the previous menu.\n').strip().casefold()
+            if choice == "b":
+                return
+            print('\nInvalid input. Please enter "b".')
     else:
-        for number, (name, url, practitioner, note, prescribed_at) in enumerate(prescribed, start=1):
-            print(f"\n{number}. {name}")
-            print(f"   {url}")
-            # practitioner is None if the MHWP account was deleted.
-            print(f"   Recommended by {practitioner or 'your former practitioner'} on {prescribed_at[:10]}")
-            if note:
-                print(f"   Note: {note}")
-    while True:
-        choice = input('\nType "b" to go back to the previous menu.\n').strip().casefold()
-        if choice == "b":
-            return
-        print('\nInvalid input. Please enter "b".')
+        rows = []
+        for number, (name, url, practitioner, note, prescribed_at, source) in enumerate(prescribed, start=1):
+            if source == "practitioner":
+                # practitioner is None if the MHWP account was deleted.
+                source_label = practitioner or "Former practitioner"
+            else:
+                source_label = "Automatic"
+            rows.append(
+                (str(number), name, url, source_label, prescribed_at[:10], note or "")
+            )
+        show_table_pages(
+            ("#", "Resource", "URL", "Source", "Date", "Note"),
+            rows,
+        )
 
 def show_result(output):
     results = len(output)
@@ -134,15 +207,89 @@ def show_result(output):
     else:
         print("\n" + str(results) + " results found.")
 
-def show_pages(output):
+def display_table(headers, rows):
+    rows = [tuple(str(value) for value in row) for row in rows]
+    minimum_widths = [len(header) for header in headers]
+    preferred_widths = [
+        max(
+            len(header),
+            max((len(row[index]) for row in rows), default=0),
+        )
+        for index, header in enumerate(headers)
+    ]
+    border_width = 3 * len(headers) + 1
+    available_width = max(
+        sum(minimum_widths),
+        shutil.get_terminal_size((120, 24)).columns - border_width,
+    )
+    widths = minimum_widths[:]
+    while sum(widths) < available_width:
+        candidates = [
+            index
+            for index, width in enumerate(widths)
+            if width < preferred_widths[index]
+        ]
+        if not candidates:
+            break
+        index = max(
+            candidates,
+            key=lambda candidate: preferred_widths[candidate] - widths[candidate],
+        )
+        widths[index] += 1
+
+    def wrap_cell(value, width):
+        lines = []
+        for paragraph in value.splitlines() or [""]:
+            wrapped = textwrap.wrap(
+                paragraph,
+                width=width,
+                break_long_words=False,
+                break_on_hyphens=False,
+            )
+            for line in wrapped or [""]:
+                if len(line) > width:
+                    lines.extend(
+                        textwrap.wrap(
+                            line,
+                            width=width,
+                            break_long_words=True,
+                            break_on_hyphens=False,
+                        )
+                    )
+                else:
+                    lines.append(line)
+        return lines
+
+    def format_row(row):
+        wrapped_cells = [
+            wrap_cell(str(value), widths[index])
+            for index, value in enumerate(row)
+        ]
+        row_height = max(map(len, wrapped_cells))
+        for line_number in range(row_height):
+            cells = [
+                f" {wrapped[line_number] if line_number < len(wrapped) else '':<{widths[index]}} "
+                for index, wrapped in enumerate(wrapped_cells)
+            ]
+            print("|" + "|".join(cells) + "|")
+
+    border = "+" + "+".join("-" * (width + 2) for width in widths) + "+"
+    print(border)
+    format_row(headers)
+    print(border)
+    for row in rows:
+        format_row(row)
+    print(border)
+
+def show_table_pages(headers, rows):
     page = 0
-    total_pages = (len(output)+2) // 3
+    total_pages = (len(rows) + RESOURCE_PAGE_SIZE - 1) // RESOURCE_PAGE_SIZE
     while True:
         print()
-        for number, i in enumerate(output[page * 3:page * 3 + 3], start=page * 3 + 1):
-            print(number, end = " ")
-            print(i[0],end = " ")
-            print(i[1])
+        page_rows = rows[
+            page * RESOURCE_PAGE_SIZE : (page + 1) * RESOURCE_PAGE_SIZE
+        ]
+        display_table(headers, page_rows)
         if total_pages == 1:
             choice = input('\nType "b" to go back to the previous menu.\n').strip().casefold()
             if choice == "b":
@@ -169,6 +316,13 @@ def show_pages(output):
             else:
                 print("\nPlease enter n, p or b.")
 
+def show_pages(output):
+    rows = [
+        (str(number), name, url)
+        for number, (name, url) in enumerate(output, start=1)
+    ]
+    show_table_pages(("#", "Resource", "URL"), rows)
+
 def patient_resources(connection, patient_id):
     table = get_emotions(connection)
     keyword_option = len(table) + 1
@@ -178,8 +332,8 @@ def patient_resources(connection, patient_id):
         for number, i in enumerate(table, start=1):
             print(number, i[1])
         print(keyword_option, "Search by keyword")
-        print(prescribed_option, "Recommended by your practitioner")
-        keyword = input(f'\nType a number 1-{len(table)} to see resources for that feeling.\nType {keyword_option} to search by keyword.\nType {prescribed_option} to see meditations your practitioner recommended.\nType "b" to return to the patient menu.\n').strip().casefold()
+        print(prescribed_option, "Recommended resources")
+        keyword = input(f'\nType a number 1-{len(table)} to see resources for that feeling.\nType {keyword_option} to search by keyword.\nType {prescribed_option} to see your recommended resources.\nType "b" to return to the patient menu.\n').strip().casefold()
         if keyword == "b":
             break
         elif keyword.isdigit() and int(keyword) == prescribed_option:

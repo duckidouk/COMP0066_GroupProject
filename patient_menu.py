@@ -1,12 +1,14 @@
 import sqlite3
-from datetime import datetime
 from typing import Callable
 from utils import is_valid_email, is_valid_name
-from resource_search import patient_resources
+from resource_search import (
+    get_unread_recommendation_count,
+    patient_resources,
+)
 from patient_booking_appointment import appointment_menu
-from suicide_warning import (
-    contains_suicide_warning_language,
-    create_suicide_warning_alert,
+from patient_entries import (
+    log_patient_entry,
+    show_urgent_support_numbers,
 )
 from patient_view_emails import email_list
 
@@ -32,58 +34,6 @@ def prompt_until_valid(
         if validator(value):
             return value
         print(error_message)
-
-
-def log_journal_entry(connection: sqlite3.Connection, patient_id: int) -> None:
-    print("\nJournal entry")
-    print("\nEnter 'b' to go back without saving.\n")
-
-    while True:
-        content = input("Write your entry: ").strip()
-
-        if content.casefold() == "b":
-            return
-        if not content:
-            print("\nJournal entry cannot be empty.")
-            continue
-
-        created_at = datetime.now().isoformat(timespec="seconds")
-        warning_detected = contains_suicide_warning_language(content)
-        try:
-            with connection:
-                cursor = connection.execute(
-                    """
-                    INSERT INTO journal_entries (patient_id, content, created_at)
-                    VALUES (?, ?, ?)
-                    """,
-                    (patient_id, content, created_at),
-                )
-                if warning_detected:
-                    create_suicide_warning_alert(
-                        connection,
-                        patient_id,
-                        journal_entry_id=cursor.lastrowid,
-                    )
-        except sqlite3.Error:
-            print(
-                "Your journal entry could not be saved due to a database error. Please try again."
-            )
-            return
-
-        formatted_timestamp = datetime.fromisoformat(created_at).strftime(
-            "%Y-%m-%d %H:%M:%S"
-        )
-        print(
-            "\nYour journal entry has been saved.\n"
-            f'"{content}"\n'
-            f"Recorded at: {formatted_timestamp}\n"
-        )
-        if warning_detected:
-            print("If you're struggling with your mental health or having thoughts of harming yourself, support is available now.")
-            show_urgent_support_numbers(wait_for_return=False)
-            
-        input("\nPress Enter to return to the patient menu.")
-        return
 
 
 def _show_personal_details(connection: sqlite3.Connection, patient_id: int) -> None:
@@ -192,22 +142,14 @@ def edit_personal_details(connection: sqlite3.Connection, patient_id: int) -> No
         print("Your details have been updated.")
 
 
-def show_urgent_support_numbers(wait_for_return: bool = True) -> None:
-    print(
-        "\nUrgent mental health support (England)\n\n"
-        "NHS 111: Call 111 and select the mental health option for urgent advice.\n"
-        "999 or A&E: Call 999 or go to A&E if someone's life is at risk or "
-        "you cannot keep yourself or someone else safe.\n"
-        "Samaritans: Call 116 123 for free, confidential listening support.\n"
-        "Childline (under 19): Call 0800 1111.\n"
-    )
-    if wait_for_return:
-        input("\nPress Enter to return to the patient menu.")
-
-
 def patient_menu(connection,patient_id) -> None:
 
     while True:
+        unread_count = get_unread_recommendation_count(connection, patient_id)
+        if unread_count:
+            print(
+                f"\nYou have {unread_count} new recommended resource(s)"
+            )
         print(
             "\n================================\n"
             "          PATIENT MENU\n"
@@ -224,7 +166,7 @@ def patient_menu(connection,patient_id) -> None:
 
         match choice:
             case "1":
-                log_journal_entry(connection, patient_id)
+                log_patient_entry(connection, patient_id, "journal")
             case "2":
                 edit_personal_details(connection, patient_id)
             case "3":

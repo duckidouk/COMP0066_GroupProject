@@ -186,8 +186,8 @@ SCHEMA_SQL = """
         PRIMARY KEY (resource_id, emotion_id)
     );
 
-    -- Meditations an MHWP recommends to a patient (innovation feature).
-    -- The same resource cannot be prescribed to the same patient twice.
+    -- Resources recommended by a practitioner or by automatic keyword matching.
+    -- The same resource cannot be recommended to the same patient twice.
     CREATE TABLE IF NOT EXISTS prescribed_resources (
         prescription_id INTEGER PRIMARY KEY,
         patient_id      INTEGER NOT NULL
@@ -198,6 +198,9 @@ SCHEMA_SQL = """
             REFERENCES users(user_id) ON DELETE SET NULL,
         note            TEXT,
         prescribed_at   TEXT NOT NULL,
+        source          TEXT NOT NULL
+                        CHECK (source IN ('practitioner', 'automatic')),
+        read_at         TEXT,
         UNIQUE (patient_id, resource_id)
     );
 

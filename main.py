@@ -7,6 +7,7 @@ from admin_menu import admin_menu
 from mood import ensure_daily_mood_entry
 from patient_menu import patient_menu
 from sample_data import seed_sample_data
+from resources import seed_resources
 from schema import initialize_schema
 
 DATABASE_PATH = "therapy_link.db"
@@ -27,6 +28,10 @@ def initialize_database_if_needed():
 
     if user_count == 0:
         seed_sample_data()
+
+    with sqlite3.connect(DATABASE_PATH) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        seed_resources(connection)
 
 
 def run_user_menu(connection, user):
