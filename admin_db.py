@@ -1,5 +1,10 @@
 from datetime import date, datetime, timedelta
 
+from suicide_warning import (
+    route_open_alerts_to_admin_queue,
+    route_open_alerts_to_practitioner,
+)
+
 # A2a - Allocate an unallocated patient to an MHWP
 
 # Get all patients and their current MHWP
@@ -84,17 +89,18 @@ def allocate_patient(connection, patient_id, mhwp_id):
         return False
 
     # Save the allocation
-    result = connection.execute(
-        """
-        UPDATE patient_profiles
-        SET assigned_practitioner_id = ?
-        WHERE patient_id = ?
-          AND assigned_practitioner_id IS NULL
-        """,
-        (mhwp_id, patient_id)
-    )
-
-    connection.commit()
+    with connection:
+        result = connection.execute(
+            """
+            UPDATE patient_profiles
+            SET assigned_practitioner_id = ?
+            WHERE patient_id = ?
+              AND assigned_practitioner_id IS NULL
+            """,
+            (mhwp_id, patient_id)
+        )
+        if result.rowcount == 1:
+            route_open_alerts_to_practitioner(connection, patient_id, mhwp_id)
 
     return result.rowcount == 1
 
@@ -193,6 +199,10 @@ def change_patient_allocation(connection, patient_id, mhwp_id):
 
         if result.rowcount != 1:
             raise ValueError("Unable to change the allocation.")
+        if mhwp_id is None:
+            route_open_alerts_to_admin_queue(connection, patient_id)
+        else:
+            route_open_alerts_to_practitioner(connection, patient_id, mhwp_id)
 
     return True, cancelled
 
@@ -296,15 +306,15 @@ def get_users_for_disable(connection):
     ).fetchall()
 
 
-# Move warning alerts to the Admin queue
-
-def move_alerts_to_admin_queue(connection, mhwp_id):
+# Move a practitioner's suicide warning alerts to the Admin queue
+def move_practitioner_alerts_to_admin_queue(connection, mhwp_id):
     connection.execute(
         """
         UPDATE suicide_warning_alerts
         SET recipient_type = 'admin_queue',
             recipient_practitioner_id = NULL
         WHERE recipient_practitioner_id = ?
+          AND status = 'open'
         """,
         (mhwp_id,)
     )
@@ -370,7 +380,7 @@ def delete_user(connection, user_id):
 
         # Move warning alerts before deleting an MHWP
         if user[0] == "practitioner":
-            move_alerts_to_admin_queue(connection, user_id)
+            move_practitioner_alerts_to_admin_queue(connection, user_id)
 
 
         # Step 2 - Delete the user
@@ -486,11 +496,12 @@ def disable_user(connection, user_id):
     
         # Move warning alerts when disabling an MHWP
         if user[0] == "practitioner":
-            move_alerts_to_admin_queue(connection, user_id)
+            move_practitioner_alerts_to_admin_queue(connection, user_id)
 
 
         # Step 3 - Remove affected patient allocations
         if user[0] == "patient":
+            route_open_alerts_to_admin_queue(connection, user_id)
             connection.execute(
                 """
                 UPDATE patient_profiles
