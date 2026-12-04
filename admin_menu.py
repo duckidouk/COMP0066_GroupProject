@@ -1,4 +1,3 @@
-import math
 import sqlite3
 from datetime import datetime
 
@@ -28,6 +27,7 @@ from utils import (
     is_valid_date_of_birth,
     is_valid_email,
     is_valid_name,
+    show_paged_list,
 )
 
 # Check that the Admin selects a valid menu number
@@ -503,133 +503,6 @@ def show_admin_summary(connection):
 
     if confirm_action("\nShow the full allocation list? (y/n): "):
         show_allocation_list(patients)
-
-
-# Shows 10 items per page.
-# The admin can move between pages, jump to a page, or pick an item.
-def show_paged_list(
-    load_items, screen_title, column_titles, make_row_text, open_item,
-    item_name, back_to, search_columns=(1,)
-):
-    page_size = 10
-    page = 1
-    search = ""  # the text the Admin searched for
-    all_items = load_items()
-
-    # Keep the items where any search column contains the search text
-    def apply_search():
-        if not search:
-            return all_items
-        return [
-            item for item in all_items
-            if any(search in str(item[col] or "").lower() for col in search_columns)
-        ]
-
-    items = apply_search()
-    clear_next = True  # False when a message is on screen that the Admin must still read
-
-    while True:
-        if clear_next:
-            clear_screen()
-        clear_next = True
-
-        if not items: # not items is true when the list is empty
-            if search:
-                print(f"No {item_name}s match '{search}'.")
-                search = ""
-                items = apply_search()
-                page = 1
-                clear_next = False
-                continue
-            print(f"No {item_name}s found.")
-            return
-
-        # math.ceil rounds up to the next whole number
-        total_pages = math.ceil(len(items) / page_size) # len(items) = the number of items
-        page = min(page, total_pages)  # chooses the smaller one because the list may be shorter after a reload
-
-        start = (page - 1) * page_size
-        page_items = items[start:start + page_size]
-
-        print("\n================================")
-        print(f"       {screen_title}")
-        print("================================")
-        print(f"Page {page} of {total_pages}")
-        if search:
-            print(f"Showing {len(items)} of {len(all_items)} for '{search}'")
-        print()
-        print(column_titles)
-
-        for number, item in enumerate(page_items, start + 1):
-            print(make_row_text(number, item))
-
-        print(f"\nType a row number to edit a {item_name}\n")
-        print("Pages:   [N] next page    [P] previous page    or type 'page 3'")
-        print("Search:  type 's riley' to search by name or username")
-        if search:
-            print("Search:  [C] clear the search")
-        print(f"Leave:   [B] back to {back_to}\n")
-
-        choice = input(f"Enter a {item_name} number or a key: ").strip().lower()
-
-        if choice == "b":
-            clear_screen()
-            return
-
-        elif choice == "n":
-            if page < total_pages:
-                page += 1
-            else:
-                print("You are already on the last page.")
-                clear_next = False
-
-        elif choice == "p":
-            if page > 1:
-                page -= 1
-            else:
-                print("You are already on the first page.")
-                clear_next = False
-
-        elif choice == "c" and search:
-            search = ""
-            items = apply_search()
-            page = 1
-
-        elif choice.startswith("s "):  # for example "s riley"
-            text = choice[2:].strip()
-            if text:
-                search = text
-                items = apply_search()
-                page = 1
-            else:
-                print("Please enter some text to search for.")
-                clear_next = False
-
-        elif choice.startswith("page"):  # for example "page 3"
-            page_text = choice[4:].strip()
-            if not page_text.isdigit():
-                print("Please enter a valid key.")
-                clear_next = False
-            elif 1 <= int(page_text) <= total_pages:
-                page = int(page_text)
-            else:
-                print(f"Please enter a page from 1 to {total_pages}.")
-                clear_next = False
-
-        elif choice.isdigit():
-            number = int(choice)
-            if start < number <= start + len(page_items):
-                if open_item(items[number - 1]):
-                    return
-                all_items = load_items()  # reload so the screen shows changes
-                items = apply_search()
-            else:
-                print("Please choose a number shown on this page.")
-                clear_next = False
-
-        else:
-            print(f"Please enter a {item_name} number or enter a valid key.")
-            clear_next = False
 
 
 # Display patients or practitioners, 10 per page
