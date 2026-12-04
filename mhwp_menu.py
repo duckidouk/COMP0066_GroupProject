@@ -1,9 +1,9 @@
-# after login -- the menu should appear
 import sqlite3
 import datetime
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
-from patient_booking_appointment import show_month,user_confirmation
+from patient_booking_appointment import show_month
+from suicide_warning import resolve_suicide_warning_alert
 DATABASE_PATH = "therapy_link.db"
 
 connection = sqlite3.connect(DATABASE_PATH)
@@ -14,16 +14,36 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
     practitioner = mhwp(user["user_id"], connection)
 
     while True:
+        open_alert_count = connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM suicide_warning_alerts
+            WHERE recipient_practitioner_id = ? AND status = 'open'
+            """,
+            (user["user_id"],),
+        ).fetchone()[0]
+
         print(
             "\n================================\n"
             "          MHWP MENU\n"
-            "================================\n\n"
+            "================================\n"
+        )
+
+        if open_alert_count:
+            print(
+                f"URGENT: {open_alert_count} suicide alert(s) are open. "
+                "Select menu item Suicide Alerts to view them.\n"
+            )
+
+        print(
             "1. Show calendar\n"
             "2. Show patients' mood\n"
             "3. Add to a patient record\n"
-            "4. Log out\n"
+            "4. Suicide alerts\n"
+            "5. Log out\n"
         )
-        choice = input("Choose an option (1-4): ").strip()
+        
+        choice = input("Choose an option (1-5): \n").strip()
 
         match choice:
 
@@ -31,22 +51,34 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                 try:
                     practitioner.calendar_flow()
                 except TypeError:
-                    print("There is a type error, expecting tuple. Contact DB administraror")
+                    print("There is a type error, expecting tuple. Contact DB administraror. \n")
                 except Exception as e:
-                    print(f"an error occured: {e}")
+                    print(f"an error occured: {e} \n")
 
             case "2":
-                practitioner.patient_dashboard()
+                try:
+                    practitioner.patient_dashboard()
+                except Exception as e:
+                    print(f"an error occured: {e} \n")
 
             case "3":
-                practitioner.patient_record_flow()
+                try:
+                    practitioner.patient_record_flow()
+                except Exception as e:
+                    print(f"an error occured: {e} \n")
 
             case "4":
-                print("You have been logged out.")
-                return
+                practitioner.suicide_alert_menu()
+
+            case "5":
+                try:
+                    print("You have been logged out. \n")
+                    return
+                except Exception as e:
+                    print(f"Error: {e}")
 
             case _:
-                print("please print a number between 1-4: \n")
+                print("please print a number between 1-5: \n")
 
 
 
@@ -60,73 +92,172 @@ class mhwp:
         self.practitioner_id = practitioner_id
         self.connection = connection
 
+    def suicide_alert_menu(self):
+        while True:
+            alerts = self.connection.execute(
+                """
+                SELECT swa.alert_id, u.name AS patient_name, swa.created_at,
+                       CASE WHEN swa.mood_entry_id IS NOT NULL
+                            THEN 'mood' ELSE 'journal' END AS entry_type,
+                       COALESCE(me.comment, je.content) AS entry_content
+                FROM suicide_warning_alerts AS swa
+                JOIN users AS u ON u.user_id = swa.patient_id
+                LEFT JOIN mood_entries AS me
+                    ON me.mood_entry_id = swa.mood_entry_id
+                LEFT JOIN journal_entries AS je
+                    ON je.journal_entry_id = swa.journal_entry_id
+                WHERE swa.recipient_practitioner_id = ?
+                  AND swa.status = 'open'
+                ORDER BY datetime(swa.created_at), swa.alert_id
+                """,
+                (self.practitioner_id,),
+            ).fetchall()
+
+            print("\nOpen suicide alerts")
+            if not alerts:
+                print("There are no open suicide alerts assigned to you.")
+                self.b_for_return()
+                return
+
+            for number, alert in enumerate(alerts, start=1):
+                print(
+                    f"{number}. {alert['patient_name']} - "
+                    f"{alert['created_at']}"
+                )
+
+            choice = input(
+                "\nChoose an alert number or B to return: "
+            ).strip().lower()
+
+            if choice == "b":
+                return
+            
+            if not choice.isdigit() or not 1 <= int(choice) <= len(alerts):
+                print("Please choose a listed alert or press B to return.")
+                continue
+
+            alert = alerts[int(choice) - 1]
+            print(
+                f"\nPatient: {alert['patient_name']}\n"
+                f"Entry type: {alert['entry_type']}\n"
+                f"Recorded: {alert['created_at']}\n"
+                f"Entry: {alert['entry_content']}\n"
+            )
+            action = input(
+                "Enter R to resolve this alert, or B to return: "
+            ).strip().lower()
+            if action == "b":
+                continue
+            if action != "r":
+                print("Please enter R or B.")
+                continue
+
+            while True:
+                resolution_note = input(
+                    "Resolution note (required; enter B to cancel): "
+                ).strip().lower()
+                if resolution_note == "b":
+                    break
+                if resolution_note:
+                    break
+                print("A resolution note is required.")
+
+            if resolution_note == "b":
+                continue
+
+            with self.connection:
+                resolved = resolve_suicide_warning_alert(
+                    self.connection,
+                    alert["alert_id"],
+                    self.practitioner_id,
+                    resolution_note,
+                )
+
+            if resolved:
+                print(f"\nAlert for {alert['patient_name']} resolved.")
+            else:
+                print("\nThis alert is no longer open or assigned to you.")
+
     def patient_dashboard(self):
-        print("Here is your patient dashboard:\n")
-
-        connection = sqlite3.connect(DATABASE_PATH)
-        cursor = connection.cursor()
-
-        dashboard_detail = cursor.execute('''
-            SELECT pp.patient_id,
-            u.name as patient_name,
-            me.comment,
-            me.score,
-            me.created_at
-            FROM patient_profiles AS pp
-            JOIN users AS u
-                ON u.user_id = pp.patient_id
-            LEFT JOIN mood_entries AS me
-                ON me.patient_id = pp.patient_id
-            WHERE pp.assigned_practitioner_id = ?
-            ORDER BY
-                u.name,
-                pp.patient_id,
-                datetime(me.created_at),
-                me.mood_entry_id;''',
-            (self.practitioner_id,)
-        )
-
-        print("================================\n"
-             "        PATIENT DASHBOARD\n"
-             "================================\n"
-             "Mood Scale: 1 = best, 6 = worst"
-
-        )
-
-
-
-        #SHOWING DA PATIENTS
-
-
-
-        rows = cursor.fetchall()
-        for row in rows:
-            patient_id, patient_name, comment, score, created_at = row
+        while True:
+            patients = self.get_assigned_patients()
 
             print(
-                "\n==========================================="
-                f"\nPatient: {patient_name}"
-                f"\nMood: {score}/6"
-                f"\nComment: {comment}"
-                f"\nDate: {created_at}"
-                "\n===========================================\n"
+                "\n================================\n"
+                "        YOUR PATIENTS\n"
+                "================================\n")
 
+            if not patients:
+                print("You have no assigned patients.")
+                self.b_for_return()
+                return
+
+            numbered = {}
+
+            for number, patient in enumerate(patients, start=1):
+                print(f"{number}. {patient['patient_name']}")
+                numbered[str(number)] = patient
+
+            choice = input(
+                "\nEnter a patient number or B to go back: "
+            ).strip().lower()
+
+            if choice == "b":
+                return
+
+            if choice not in numbered:
+                print("Please enter a valid patient number.")
+                continue
+
+            patient = numbered[choice]
+
+            self.show_patient_moods(
+                patient["patient_id"],
+                patient["patient_name"]
             )
+
+    def show_patient_moods(self, patient_id, patient_name):
+        rows = self.connection.execute(
+            """
+            SELECT me.comment, me.score, me.created_at
+            FROM mood_entries AS me
+            JOIN patient_profiles AS pp
+                ON pp.patient_id = me.patient_id
+            WHERE pp.assigned_practitioner_id = ?
+                AND pp.patient_id = ?
+            ORDER BY datetime(me.created_at), me.mood_entry_id
+            """,
+            (self.practitioner_id, patient_id)
+        ).fetchall()
+
+        print(
+            "\n================================\n"
+            f"MOOD DASHBOARD: {patient_name}\n"
+            "================================\n"
+        )
+        print("Mood Scale: 1 = best, 6 = worst\n")
+
+        if not rows:
+            print("\nThis patient has no mood entries yet.")
+
+        for row in rows:
+            print(
+                "\n==========================================="
+                f"\nMood: {row['score']}/6"
+                f"\nComment: {row['comment']}"
+                f"\nDate: {row['created_at']}"
+                "\n===========================================\n"
+            )
+
         self.b_for_return()
-
-
 
         cursor.close()
         connection.close()
-#
-#     def calendar_show(self):
-#         connection = sqlite3.connect(DATABASE_PATH)
-#         cursor = connection.cursor()
+
 
 
     def get_upcoming_appointments(self):
-        # connection = sqlite3.connect(DATABASE_PATH)
-        # cursor = connection.cursor()
+
 
         """The practitioner future appointments, earliest first as a list of Rows."""
         return self.connection.execute(
@@ -199,7 +330,7 @@ class mhwp:
                 return
 
             today = datetime.date.today()
-            last_day = today + datetime.timedelta(days=30)
+            last_day = today + datetime.timedelta(days=14)
             print("\n")
             show_month(self.connection, self.practitioner_id, None, today.year, today.month, today, last_day)
             if last_day.month != today.month:
@@ -562,6 +693,3 @@ class mhwp:
                     break
                 else:
                     print("Please enter 1, 2, 3 or b.")
-
-
-
