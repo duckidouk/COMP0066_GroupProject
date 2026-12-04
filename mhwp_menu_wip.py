@@ -2,9 +2,12 @@ import sqlite3
 import datetime
 import os
 import pandas as pd
+from utils import show_paged_list
+# import matplotlib.pyplot as plt
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
+from suicide_warning import resolve_suicide_warning_alert
 DATABASE_PATH = "therapy_link.db"
 
 connection = sqlite3.connect(DATABASE_PATH)
@@ -18,16 +21,34 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
 
     while True:
         os.system('clear')
+        open_alert_count = connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM suicide_warning_alerts
+            WHERE recipient_practitioner_id = ? AND status = 'open'
+            """,
+            (user["user_id"],),
+        ).fetchone()[0]
+
         print(
             "\n================================\n"
             "          MHWP MENU\n"
             "================================\n\n"
+        )
+
+        if open_alert_count:
+            print(
+                f"URGENT: {open_alert_count} suicide alert(s) are open. "
+                "Select menu item Suicide Alerts to view them.\n"
+            )
+
+        print(
             "1. Show calendar\n"
             "2. Patients List\n"
-            "3. Add to a patient record\n"
-            "4. Log out\n"
+            "3. Suicide alerts\n"
+            "b. Log out\n"
         )
-        choice = input("Choose an option (1-4): \n").strip()
+        choice = input("Choose an option (1-3), or B to logout: \n").strip()
 
         match choice:
 
@@ -49,12 +70,9 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
 
             case "3":
                 os.system('clear')
-                try:
-                    practitioner.patient_record_flow()
-                except Exception as e:
-                    print(f"an error occured: {e} \n")
+                practitioner.suicide_alert_menu()
 
-            case "4":
+            case "b":
                 os.system('clear')
                 try:
                     print("You have been logged out. \n")
@@ -63,7 +81,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                     print(f"Error: {e}")
 
             case _:
-                print("please print a number between 1-4: \n")
+                print("please print a number between 1-5: \n")
 
 
 
@@ -76,6 +94,92 @@ class mhwp:
     def __init__(self, practitioner_id, connection):
         self.practitioner_id = practitioner_id
         self.connection = connection
+
+    def suicide_alert_menu(self):
+        while True:
+            alerts = self.connection.execute(
+                """
+                SELECT swa.alert_id, u.name AS patient_name, swa.created_at,
+                       CASE WHEN swa.mood_entry_id IS NOT NULL
+                            THEN 'mood' ELSE 'journal' END AS entry_type,
+                       COALESCE(me.comment, je.content) AS entry_content
+                FROM suicide_warning_alerts AS swa
+                JOIN users AS u ON u.user_id = swa.patient_id
+                LEFT JOIN mood_entries AS me
+                    ON me.mood_entry_id = swa.mood_entry_id
+                LEFT JOIN journal_entries AS je
+                    ON je.journal_entry_id = swa.journal_entry_id
+                WHERE swa.recipient_practitioner_id = ?
+                  AND swa.status = 'open'
+                ORDER BY datetime(swa.created_at), swa.alert_id
+                """,
+                (self.practitioner_id,),
+            ).fetchall()
+
+            print("\nOpen suicide alerts")
+            if not alerts:
+                print("There are no open suicide alerts assigned to you.")
+                self.b_for_return()
+                return
+
+            for number, alert in enumerate(alerts, start=1):
+                print(
+                    f"{number}. {alert['patient_name']} - "
+                    f"{alert['created_at']}"
+                )
+
+            choice = input(
+                "\nChoose an alert number or B to return: "
+            ).strip().lower()
+
+            if choice == "b":
+                return
+
+            if not choice.isdigit() or not 1 <= int(choice) <= len(alerts):
+                print("Please choose a listed alert or press B to return.")
+                continue
+
+            alert = alerts[int(choice) - 1]
+            print(
+                f"\nPatient: {alert['patient_name']}\n"
+                f"Entry type: {alert['entry_type']}\n"
+                f"Recorded: {alert['created_at']}\n"
+                f"Entry: {alert['entry_content']}\n"
+            )
+            action = input(
+                "Enter R to resolve this alert, or B to return: "
+            ).strip().lower()
+            if action == "b":
+                continue
+            if action != "r":
+                print("Please enter R or B.")
+                continue
+
+            while True:
+                resolution_note = input(
+                    "Resolution note (required; enter B to cancel): "
+                ).strip().lower()
+                if resolution_note == "b":
+                    break
+                if resolution_note:
+                    break
+                print("A resolution note is required.")
+
+            if resolution_note == "b":
+                continue
+
+            with self.connection:
+                resolved = resolve_suicide_warning_alert(
+                    self.connection,
+                    alert["alert_id"],
+                    self.practitioner_id,
+                    resolution_note,
+                )
+
+            if resolved:
+                print(f"\nAlert for {alert['patient_name']} resolved.")
+            else:
+                print("\nThis alert is no longer open or assigned to you.")
 
     def patient_dashboard(self):
         while True:
@@ -112,18 +216,95 @@ class mhwp:
 
             patient = numbered[choice]
 
-            #calliung
+            #CALLING patient options dashboard
             self.patient_options(patient)
 
+
+
+
+    def patient_options(self, patient):
+
+        while True:
+            os.system('clear')
+
+            print("\n=================================")
+            print(f"     Patient Name: {patient["patient_name"]}")
+            print("=================================\n")
+
+            print(
+                "1. Open patient's journal.\n"
+                "2. Look at patient's Mood entries. \n"
+                "3. Add a condition. \n"
+                "4. Remove a condition. \n"
+                "5. Add a note. \n"
+                "6. Ressource recommendation. [TO BE IMPLEMENTED] \n"
+                "7. Notifications. [TO BE IMPLEMENTED] \n"
+
+            )
+
+            choice = input("Choose an option (1-6), or B to return: \n").strip().lower()
+
+            match choice:
+
+                case "1":
+                    os.system('clear')
+                    try:
+                        self.show_patient_journal(
+                            patient["patient_id"],
+                            patient["patient_name"]
+                        )
+                    except Exception as e:
+                        print(f"an error occured: {e} \n")
+                        self.b_for_return()
+
+                case "2":
+                    os.system('clear')
+                    try:
+                        self.show_patient_moods(
+                            patient["patient_id"],
+                            patient["patient_name"]
+                        )
+                    except Exception as e:
+                        print(f"an error occured: {e} \n")
+
+                case "3":
+                    os.system('clear')
+                    try:
+                        self.add_condition_flow(
+                            patient["patient_id"],
+                            patient["patient_name"]
+                        )
+                    except Exception as e:
+                        print(f"an error occured: {e} \n")
+
+                case "4":
+                    os.system('clear')
+                    try:
+                        self.remove_condition_flow(
+                            patient["patient_id"],
+                            patient["patient_name"]
+                        )
+                    except Exception as e:
+                        print(f"an error occured: {e} \n")
+
+
+                case "5":
+                    os.system('clear')
+                    try:
+                        self.add_note_flow(
+                            patient["patient_id"],
+                            patient["patient_name"]
+                        )
+                    except Exception as e:
+                        print(f"Error: {e}")
+                case "b":
+                    break
+                case _:
+                    print("please print a number between 1-5: \n")
             # self.show_patient_moods(
             #     patient["patient_id"],
             #     patient["patient_name"]
             # )
-
-
-    def patient_options(self, patient):
-        while True:
-            pass
 
     def show_patient_moods(self, patient_id, patient_name):
         os.system('clear')
@@ -149,20 +330,27 @@ class mhwp:
 
         if not rows:
             print("\nThis patient has no mood entries yet.")
+        else:
 
-        for row in rows:
-            print(
-                "\n==========================================="
-                f"\nMood: {row['score']}/6"
-                f"\nComment: {row['comment']}"
-                f"\nDate: {row['created_at']}"
-                "\n===========================================\n"
+            df = pd.DataFrame(
+                {
+                    "Mood": f"{row['score']}/6",
+                    "Entry": row['comment'],
+                    "Date" : row['created_at']
+                }
+                for row in rows
             )
+            # convert dates --> then sorts by earliest to oldest
+            df["Date"] = pd.to_datetime(df["Date"])
+            df = df.sort_values("Date", ascending=False)
 
+            # format dates
+            df["Date"] = df["Date"].dt.strftime("%d %b, %I:%M %p")
+
+            lines = df.to_string(index=False).splitlines()
+            lines[0] = f"\033[1m{lines[0]}\033[0m"
+            print("\n".join(lines))
         self.b_for_return()
-
-        cursor.close()
-        connection.close()
 
 
 
@@ -473,6 +661,7 @@ class mhwp:
             # Re-read every time so a condition added a moment ago is marked.
             already_recorded = {row["condition_id"] for row in self.get_patient_conditions(patient_id)}
             if len(already_recorded) == len(conditions):
+                os.system('clear')
                 print(f"\n{patient_name} already has every condition on the list.")
                 return
 
@@ -487,11 +676,13 @@ class mhwp:
             if choice in ("b", "back"):
                 return
             if choice not in numbered:
+                os.system('clear')
                 print(f"Please enter a number between 1 and {len(numbered)}, or press B to go back.")
                 continue
 
             condition = numbered[choice]
             if condition["condition_id"] in already_recorded:
+                os.system('clear')
                 print(f"{condition['name']} is already on {patient_name}'s record. Please choose another.")
                 continue
 
@@ -541,13 +732,36 @@ class mhwp:
                 print(f"{condition['name']} could not be removed.")
             return
 
-    def add_note_flow(self, patient_id, patient_name):
+    def show_patient_notes(self, patient_id, patient_name):
         os.system('clear')
+        if not self.is_my_patient(patient_id):
+            print("This patient is not assigned to you.")
+            return
+
+        print(f"\nNOTES: {patient_name} (newest first)\n")
+        notes = self.get_patient_notes(patient_id)
+        if not notes:
+            print("No notes recorded yet.\n")
+        for note in notes:
+            when = datetime.datetime.fromisoformat(note["created_at"])
+            author = note["added_by"] or "A former MHWP"
+            print(f"[{when:%d %b %Y, %H:%M}] {author}")
+            print(note["content"])
+            print("--------------------------------")
+
+    def add_note_flow(self, patient_id, patient_name):
+        if not self.is_my_patient(patient_id):
+            print("This patient is not assigned to you.")
+            self.b_for_return()
+
+
+        self.show_patient_notes(patient_id, patient_name)
 
         print(f"\nWrite a note for {patient_name}'s record (max {self.MAX_NOTE_LENGTH} characters).")
         print("Enter 'b' to go back without saving.\n")
 
         while True:
+            print("Enter patient's note. Press B to return. \n")
             content = input("Note: ").strip()
             if content.lower() in ("b", "back"):
                 return
@@ -566,8 +780,11 @@ class mhwp:
                 print("The note could not be saved.")
                 return
             when = datetime.datetime.fromisoformat(created_at)
+            self.show_patient_notes(patient_id, patient_name)
             print(f"Note saved at {when:%d %b %Y %H:%M:%S}.")
-            return
+
+        # self.b_for_return()
+
 
 
     def patient_record_flow(self):
@@ -618,4 +835,55 @@ class mhwp:
                     break
                 else:
                     print("Please enter 1, 2, 3 or b.")
-    def patient_list_flow(self, patientId):
+
+
+
+    def show_patient_journal(self, patient_id, patient_name):
+        os.system('clear')
+        if not self.is_my_patient(patient_id):
+            print("This patient is not assigned to you.")
+            self.b_for_return()
+            return
+
+        def load_rows():
+            return self.connection.execute(
+                """
+                SELECT content, created_at
+                FROM journal_entries
+                WHERE patient_id = ?
+                ORDER BY datetime(created_at) DESC, journal_entry_id DESC
+                """,
+                (patient_id,)
+            ).fetchall()
+
+        if not load_rows():
+            print(f"\n{patient_name} has no journal entries.")
+            self.b_for_return()
+
+
+        def show_row(number, row):
+            date = datetime.datetime.fromisoformat(row[1])
+            date_text = date.strftime("%d %b %Y, %H:%M")
+            preview = row[0].replace("\n", " ")[:45]
+            return f"{number:<5}{date_text:<22}{preview}"
+
+        def open_row(row):
+            os.system('clear')
+            print(row[0])  # Display the complete journal entry.
+            input("\nPress Enter to return to the journal list...")
+            return False
+
+
+
+        show_paged_list(
+            load_items=load_rows,
+            screen_title=f"JOURNAL: {patient_name}",
+            column_titles=f"{'No':<5}{'Date':<22}{'Entry'}",
+            make_row_text=show_row,
+            open_item=open_row,
+            item_name="journal entry",
+            action_text="view",
+            back_to="patient options",
+            search_columns=(0,),
+            search_hint="journal content"
+       )
