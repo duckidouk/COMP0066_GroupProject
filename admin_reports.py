@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+
 from utils import clear_screen
 
 ROLE = {"admin": "Admin", "practitioner": "MHWP", "patient": "Patient"}
