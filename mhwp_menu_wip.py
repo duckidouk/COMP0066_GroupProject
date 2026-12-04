@@ -112,6 +112,7 @@ class mhwp:
 
             patient = numbered[choice]
 
+            #calliung
             self.patient_options(patient)
 
             # self.show_patient_moods(
