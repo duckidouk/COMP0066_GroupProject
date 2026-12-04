@@ -3,6 +3,7 @@ import datetime
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
+from suicide_warning import resolve_suicide_warning_alert
 DATABASE_PATH = "therapy_link.db"
 
 connection = sqlite3.connect(DATABASE_PATH)
@@ -13,16 +14,36 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
     practitioner = mhwp(user["user_id"], connection)
 
     while True:
+        open_alert_count = connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM suicide_warning_alerts
+            WHERE recipient_practitioner_id = ? AND status = 'open'
+            """,
+            (user["user_id"],),
+        ).fetchone()[0]
+
         print(
             "\n================================\n"
             "          MHWP MENU\n"
-            "================================\n\n"
+            "================================\n"
+        )
+
+        if open_alert_count:
+            print(
+                f"URGENT: {open_alert_count} suicide alert(s) are open. "
+                "Select menu item Suicide Alerts to view them.\n"
+            )
+
+        print(
             "1. Show calendar\n"
             "2. Show patients' mood\n"
             "3. Add to a patient record\n"
-            "4. Log out\n"
+            "4. Suicide alerts\n"
+            "5. Log out\n"
         )
-        choice = input("Choose an option (1-4): \n").strip()
+        
+        choice = input("Choose an option (1-5): \n").strip()
 
         match choice:
 
@@ -47,6 +68,9 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                     print(f"an error occured: {e} \n")
 
             case "4":
+                practitioner.suicide_alert_menu()
+
+            case "5":
                 try:
                     print("You have been logged out. \n")
                     return
@@ -54,7 +78,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                     print(f"Error: {e}")
 
             case _:
-                print("please print a number between 1-4: \n")
+                print("please print a number between 1-5: \n")
 
 
 
@@ -67,6 +91,92 @@ class mhwp:
     def __init__(self, practitioner_id, connection):
         self.practitioner_id = practitioner_id
         self.connection = connection
+
+    def suicide_alert_menu(self):
+        while True:
+            alerts = self.connection.execute(
+                """
+                SELECT swa.alert_id, u.name AS patient_name, swa.created_at,
+                       CASE WHEN swa.mood_entry_id IS NOT NULL
+                            THEN 'mood' ELSE 'journal' END AS entry_type,
+                       COALESCE(me.comment, je.content) AS entry_content
+                FROM suicide_warning_alerts AS swa
+                JOIN users AS u ON u.user_id = swa.patient_id
+                LEFT JOIN mood_entries AS me
+                    ON me.mood_entry_id = swa.mood_entry_id
+                LEFT JOIN journal_entries AS je
+                    ON je.journal_entry_id = swa.journal_entry_id
+                WHERE swa.recipient_practitioner_id = ?
+                  AND swa.status = 'open'
+                ORDER BY datetime(swa.created_at), swa.alert_id
+                """,
+                (self.practitioner_id,),
+            ).fetchall()
+
+            print("\nOpen suicide alerts")
+            if not alerts:
+                print("There are no open suicide alerts assigned to you.")
+                self.b_for_return()
+                return
+
+            for number, alert in enumerate(alerts, start=1):
+                print(
+                    f"{number}. {alert['patient_name']} - "
+                    f"{alert['created_at']}"
+                )
+
+            choice = input(
+                "\nChoose an alert number or B to return: "
+            ).strip().lower()
+
+            if choice == "b":
+                return
+            
+            if not choice.isdigit() or not 1 <= int(choice) <= len(alerts):
+                print("Please choose a listed alert or press B to return.")
+                continue
+
+            alert = alerts[int(choice) - 1]
+            print(
+                f"\nPatient: {alert['patient_name']}\n"
+                f"Entry type: {alert['entry_type']}\n"
+                f"Recorded: {alert['created_at']}\n"
+                f"Entry: {alert['entry_content']}\n"
+            )
+            action = input(
+                "Enter R to resolve this alert, or B to return: "
+            ).strip().lower()
+            if action == "b":
+                continue
+            if action != "r":
+                print("Please enter R or B.")
+                continue
+
+            while True:
+                resolution_note = input(
+                    "Resolution note (required; enter B to cancel): "
+                ).strip().lower()
+                if resolution_note == "b":
+                    break
+                if resolution_note:
+                    break
+                print("A resolution note is required.")
+
+            if resolution_note == "b":
+                continue
+
+            with self.connection:
+                resolved = resolve_suicide_warning_alert(
+                    self.connection,
+                    alert["alert_id"],
+                    self.practitioner_id,
+                    resolution_note,
+                )
+
+            if resolved:
+                print(f"\nAlert for {alert['patient_name']} resolved.")
+            else:
+                print("\nThis alert is no longer open or assigned to you.")
 
     def patient_dashboard(self):
         while True:

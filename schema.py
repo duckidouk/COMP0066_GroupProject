@@ -63,6 +63,7 @@ SCHEMA_SQL = """
             REFERENCES users(user_id),
         status            TEXT NOT NULL DEFAULT 'open'
             CHECK (status IN ('open', 'resolved')),
+        resolution_note   TEXT,
         created_at        TEXT NOT NULL,
         CHECK (
             (mood_entry_id IS NOT NULL AND journal_entry_id IS NULL) OR
