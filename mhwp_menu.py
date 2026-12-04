@@ -1,5 +1,7 @@
 import sqlite3
 import datetime
+import os
+import pandas as pd
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
@@ -10,9 +12,12 @@ cursor = connection.cursor()
 
 
 def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
+    os.system('clear')
     practitioner = mhwp(user["user_id"], connection)
 
+
     while True:
+        os.system('clear')
         print(
             "\n================================\n"
             "          MHWP MENU\n"
@@ -27,6 +32,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
         match choice:
 
             case "1":
+                os.system('clear')
                 try:
                     practitioner.calendar_flow()
                 except TypeError:
@@ -35,18 +41,21 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                     print(f"an error occured: {e} \n")
 
             case "2":
+                os.system('clear')
                 try:
                     practitioner.patient_dashboard()
                 except Exception as e:
                     print(f"an error occured: {e} \n")
 
             case "3":
+                os.system('clear')
                 try:
                     practitioner.patient_record_flow()
                 except Exception as e:
                     print(f"an error occured: {e} \n")
 
             case "4":
+                os.system('clear')
                 try:
                     print("You have been logged out. \n")
                     return
@@ -70,6 +79,7 @@ class mhwp:
 
     def patient_dashboard(self):
         while True:
+            os.system('clear')
             patients = self.get_assigned_patients()
 
             print(
@@ -93,6 +103,7 @@ class mhwp:
             ).strip().lower()
 
             if choice == "b":
+                os.system('clear')
                 return
 
             if choice not in numbered:
@@ -107,6 +118,7 @@ class mhwp:
             )
 
     def show_patient_moods(self, patient_id, patient_name):
+        os.system('clear')
         rows = self.connection.execute(
             """
             SELECT me.comment, me.score, me.created_at
@@ -189,6 +201,7 @@ class mhwp:
         return True
 
     def confirm_appointment(self, appointment_id):
+        os.system('clear')
         connection = self.connection
 
         with connection:
@@ -206,6 +219,7 @@ class mhwp:
 
 
     def calendar_flow(self):
+        os.system('clear')
         actions_for_status = {
             "requested": {"1":"confirm", "2":"cancel", "b":"back"},
             "confirmed": {"2":"cancel", "b":"back"},
@@ -364,6 +378,8 @@ class mhwp:
     def add_condition(self, patient_id, condition_id):
         """Add a condition to an assigned patient's record.
         Returns True if it was added, False if it was a duplicate or not allowed."""
+        os.system('clear')
+
         if not self.is_my_patient(patient_id):
             return False
         try:
@@ -382,6 +398,7 @@ class mhwp:
         return True
 
     def remove_condition(self, patient_id, condition_id):
+        os.system('clear')
         if not self.is_my_patient(patient_id):
             return False
 
@@ -399,6 +416,8 @@ class mhwp:
         """Add a note to an assigned patient's record. The timestamp and the
         author are set here, never typed by the user.
         Returns the timestamp if it was saved, None if not allowed."""
+        os.system('clear')
+
         if not self.is_my_patient(patient_id):
             return None
         created_at = datetime.datetime.now().isoformat(timespec="seconds")
@@ -413,6 +432,8 @@ class mhwp:
         return created_at
 
     def show_patient_record(self, patient_id, patient_name):
+        os.system('clear')
+
         print(
             "\n================================\n"
             f"  PATIENT RECORD: {patient_name}\n"
@@ -513,6 +534,8 @@ class mhwp:
             return
 
     def add_note_flow(self, patient_id, patient_name):
+        os.system('clear')
+
         print(f"\nWrite a note for {patient_name}'s record (max {self.MAX_NOTE_LENGTH} characters).")
         print("Enter 'b' to go back without saving.\n")
 
@@ -540,6 +563,7 @@ class mhwp:
 
 
     def patient_record_flow(self):
+        os.system('clear')
         while True:
             patients = self.get_assigned_patients()
             if not patients:
@@ -564,6 +588,8 @@ class mhwp:
             patient_name = numbered[choice]["patient_name"]
 
             while True:
+                os.system('clear')
+
                 self.show_patient_record(patient_id, patient_name)
                 print(
                     "\n1. Add a condition\n"
@@ -580,6 +606,7 @@ class mhwp:
                 elif action == "3":
                     self.add_note_flow(patient_id, patient_name)
                 elif action in ("b", "back"):
+                    os.system('clear')
                     break
                 else:
                     print("Please enter 1, 2, 3 or b.")
