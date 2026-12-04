@@ -1,7 +1,7 @@
 import sqlite3
 from datetime import datetime
 from typing import Callable
-from utils import is_valid_email, is_valid_name
+from utils import is_valid_email, is_valid_name, clear_screen
 from resource_search import patient_resources
 from patient_booking_appointment import appointment_menu
 from suicide_warning import (
@@ -206,7 +206,6 @@ def show_urgent_support_numbers(wait_for_return: bool = True) -> None:
 
 
 def patient_menu(connection,patient_id) -> None:
-
     while True:
         print(
             "\n================================\n"
@@ -217,24 +216,36 @@ def patient_menu(connection,patient_id) -> None:
             "3. Urgent support numbers\n"
             "4. Appointments\n"
             "5. Meditation and relaxation resources\n"
-            "6. View Notifications\n"
+            "6. Email Notifications\n"
             "7. Log out\n"
         )
         choice = input("Choose an option (1-7): ").strip()
 
         match choice:
             case "1":
+                clear_screen()
                 log_journal_entry(connection, patient_id)
+                clear_screen()
             case "2":
+                clear_screen()
                 edit_personal_details(connection, patient_id)
+                clear_screen()
             case "3":
+                clear_screen()
                 show_urgent_support_numbers()
+                clear_screen()
             case "4":
+                 clear_screen()
                  appointment_menu(connection,patient_id)
+                 clear_screen()
             case "5":
+                clear_screen()
                 patient_resources(connection)
+                clear_screen()
             case "6":
+                clear_screen()
                 email_list(connection,patient_id)
+                clear_screen()
             case "7":
                 print("You have been logged out.")
                 return

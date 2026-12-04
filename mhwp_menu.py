@@ -4,6 +4,7 @@ from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
 from suicide_warning import resolve_suicide_warning_alert
+from patient_view_emails import email_list
 DATABASE_PATH = "therapy_link.db"
 
 connection = sqlite3.connect(DATABASE_PATH)
@@ -40,7 +41,8 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             "2. Show patients' mood\n"
             "3. Add to a patient record\n"
             "4. Suicide alerts\n"
-            "5. Log out\n"
+            "5. Email Notifications\n"
+            "6. Log out\n"
         )
         
         choice = input("Choose an option (1-5): \n").strip()
@@ -71,6 +73,9 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                 practitioner.suicide_alert_menu()
 
             case "5":
+                practitioner.getemailnotifications()
+
+            case "6":
                 try:
                     print("You have been logged out. \n")
                     return
@@ -332,9 +337,7 @@ class mhwp:
             today = datetime.date.today()
             last_day = today + datetime.timedelta(days=14)
             print("\n")
-            show_month(self.connection, self.practitioner_id, None, today.year, today.month, today, last_day)
-            if last_day.month != today.month:
-                show_month(self.connection, self.practitioner_id, None, last_day.year, last_day.month, today, last_day)
+            show_month(self.connection, self.practitioner_id, None, today, last_day)
 
             groups = (
                 ("Confirmed Bookings", [r for r in appointments if r["status"] == "confirmed"], True),
@@ -693,3 +696,8 @@ class mhwp:
                     break
                 else:
                     print("Please enter 1, 2, 3 or b.")
+
+
+    def getemailnotifications(self):
+        return email_list(self.connection, self.practitioner_id)
+
