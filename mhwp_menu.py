@@ -234,7 +234,7 @@ class mhwp:
                 return
 
             today = datetime.date.today()
-            last_day = today + datetime.timedelta(days=30)
+            last_day = today + datetime.timedelta(days=14)
             print("\n")
             show_month(self.connection, self.practitioner_id, None, today.year, today.month, today, last_day)
             if last_day.month != today.month:

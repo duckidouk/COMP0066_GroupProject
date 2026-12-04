@@ -1,27 +1,33 @@
-import math
 import sqlite3
 from datetime import datetime
-from utils import is_valid_name, is_valid_email, clear_screen
-from admin_reports import screen_reports
-from sending_emails import update_email_table
 
 from admin_db import (
-    get_patients_for_allocation_menu,
-    get_future_bookings_with_mhwp,
-    get_active_mhwps,
     change_patient_allocation,
-    get_user_details,
-    get_users_for_edit,
-    update_user_detail,
-    get_user_statuses,
-    get_patient_allocations,
+    delete_user,
+    disable_user,
+    email_used_by_other_user,
+    enable_user,
+    get_active_mhwps,
+    get_disable_impact,
+    get_future_bookings_with_mhwp,
     get_mhwp_patient_counts,
     get_mhwp_weekly_bookings,
+    get_patient_allocations,
+    get_patients_for_allocation_menu,
+    get_user_details,
+    get_user_statuses,
+    get_users_for_edit,
     get_weekly_booking_totals,
-    get_users_for_disable,
-    disable_user,
-    get_disable_impact,
-    delete_user
+    update_user_detail,
+)
+from admin_reports import screen_reports
+from sending_emails import update_email_table
+from utils import (
+    clear_screen,
+    is_valid_date_of_birth,
+    is_valid_email,
+    is_valid_name,
+    show_paged_list,
 )
 
 # Check that the Admin selects a valid menu number
@@ -38,7 +44,7 @@ def choose_number(prompt, maximum, back_to="the previous screen"):
         if choice.isdigit() and 1 <= int(choice) <= maximum:
             return int(choice)
 
-        print(f"Please enter a number from 1 to {maximum}, or B.")
+        print(f"Please enter a number [1 - {maximum}], or B.")
 
 # Ask the Admin to confirm an action
 
@@ -66,15 +72,6 @@ GENDERS = [
     ("prefer_not_to_say", "Prefer not to say")
 ]
 
-def is_valid_date_of_birth(value):
-    try:
-        born = datetime.strptime(value, "%Y-%m-%d")
-    except ValueError:
-        return False
-
-    return datetime(1900, 1, 1) <= born <= datetime.now()
-
-
 def readable_value(field_number, value):
     if field_number == 4:
         return dict(GENDERS).get(value, value)
@@ -82,7 +79,7 @@ def readable_value(field_number, value):
     return value or "not given"
 
 
-def ask_new_value(field_number):
+def ask_new_value(connection, user_id, field_number):
     if field_number == 4:
         print("\nChoose a gender:\n")
 
@@ -114,7 +111,15 @@ def ask_new_value(field_number):
             valid = 2 <= len(value) <= 60 and is_valid_name(value)
 
         elif field_number == 2:
-            valid = is_valid_email(value)
+            if not is_valid_email(value):
+                print("Invalid email. Please try again.")
+                continue
+
+            if email_used_by_other_user(connection, value, user_id):
+                print("That email address is already used by another user.")
+                continue
+
+            valid = True
 
         elif field_number == 5:
             valid = is_valid_date_of_birth(value)
@@ -127,7 +132,8 @@ def ask_new_value(field_number):
 
         if field_number == 5:
             print("Use the format YYYY-MM-DD, for example 1998-12-31. "
-                  "The year must be 1900 or later, and not in the future.")
+                  "The date must be real, not in the future, "
+                  "and not more than 200 years ago.")
         else:
             print("Invalid value. Please try again.")
 
@@ -146,8 +152,6 @@ def show_users_for_edit(connection, selected_user):
         print("This account is disabled and cannot be edited.")
         return
 
-    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
-    
     # Step 5 - Display fields that can be edited
     print("\nWhich detail would you like to edit?")
     print("1. Name")
@@ -184,7 +188,7 @@ def show_users_for_edit(connection, selected_user):
 
 
     # Step 7 - Ask for a new, valid value
-    new_value = ask_new_value(field_number)
+    new_value = ask_new_value(connection, selected_user[0], field_number)
 
     if new_value is None:
         print("Editing cancelled. No changes saved.")
@@ -279,7 +283,11 @@ def show_disable_user(connection, selected_user):
     print(f"\nDisabling {selected_user[1]} will:")
     print(f"- Cancel {len(bookings)} future booking(s)")
     print("- Record cancellation emails for both sides")
-    print(f"- Unallocate {len(patients)} patient(s): {names or 'None'}")
+
+    if selected_user[2] == "practitioner":
+        print(f"- Unallocate {len(patients)} patient(s): {names or 'None'}")
+    elif patients:
+        print("- Remove their allocation to an MHWP")
 
     confirmed = confirm_action("\nContinue? (y/n): ", back_to="the user menu")
 
@@ -301,6 +309,38 @@ def show_disable_user(connection, selected_user):
         print("Unable to disable this user.")
         return False
 
+
+
+# A5 - Re-enable the selected user
+def show_enable_user(connection, selected_user):
+    print("\n================================")
+    print("         RE-ENABLE USER")
+    print("================================")
+
+    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
+
+    print(f"\nRe-enabling {selected_user[1]} will:")
+    print("- Make the account active again")
+    print("- Not restore past allocations or cancelled bookings")
+
+    confirmed = confirm_action("\nContinue? (y/n): ", back_to="the user menu")
+
+    if not confirmed:
+        print("Action cancelled. No changes saved.")
+        return False
+
+    try:
+        success = enable_user(connection, selected_user[0])
+    except sqlite3.Error as error:
+        print(f"Unable to re-enable this user: {error}")
+        return False
+
+    if success:
+        print(f"Successfully re-enabled {selected_user[1]}.")
+        return True
+    else:
+        print("Unable to re-enable this user.")
+        return False
 
 
 def print_table(headers, rows):
@@ -465,133 +505,6 @@ def show_admin_summary(connection):
         show_allocation_list(patients)
 
 
-# Shows 10 items per page.
-# The admin can move between pages, jump to a page, or pick an item.
-def show_paged_list(
-    load_items, screen_title, column_titles, make_row_text, open_item,
-    item_name, back_to, search_columns=(1,)
-):
-    page_size = 10
-    page = 1
-    search = ""  # the text the Admin searched for
-    all_items = load_items()
-
-    # Keep the items where any search column contains the search text
-    def apply_search():
-        if not search:
-            return all_items
-        return [
-            item for item in all_items
-            if any(search in str(item[col] or "").lower() for col in search_columns)
-        ]
-
-    items = apply_search()
-    clear_next = True  # False when a message is on screen that the Admin must still read
-
-    while True:
-        if clear_next:
-            clear_screen()
-        clear_next = True
-
-        if not items: # not items is true when the list is empty
-            if search:
-                print(f"No {item_name}s match '{search}'.")
-                search = ""
-                items = apply_search()
-                page = 1
-                clear_next = False
-                continue
-            print(f"No {item_name}s found.")
-            return
-
-        # math.ceil rounds up to the next whole number
-        total_pages = math.ceil(len(items) / page_size) # len(items) = the number of items
-        page = min(page, total_pages)  # chooses the smaller one because the list may be shorter after a reload
-
-        start = (page - 1) * page_size
-        page_items = items[start:start + page_size]
-
-        print("\n================================")
-        print(f"       {screen_title}")
-        print("================================")
-        print(f"Page {page} of {total_pages}")
-        if search:
-            print(f"Showing {len(items)} of {len(all_items)} for '{search}'")
-        print()
-        print(column_titles)
-
-        for number, item in enumerate(page_items, start + 1):
-            print(make_row_text(number, item))
-
-        print(f"\nType a row number to edit a {item_name}\n")
-        print("Pages:   [N] next page    [P] previous page    or type 'page 3'")
-        print("Search:  type 's riley' to search by name or username")
-        if search:
-            print("Search:  [C] clear the search")
-        print(f"Leave:   [B] back to {back_to}\n")
-
-        choice = input(f"Enter a {item_name} number or a key: ").strip().lower()
-
-        if choice == "b":
-            clear_screen()
-            return
-
-        elif choice == "n":
-            if page < total_pages:
-                page += 1
-            else:
-                print("You are already on the last page.")
-                clear_next = False
-
-        elif choice == "p":
-            if page > 1:
-                page -= 1
-            else:
-                print("You are already on the first page.")
-                clear_next = False
-
-        elif choice == "c" and search:
-            search = ""
-            items = apply_search()
-            page = 1
-
-        elif choice.startswith("s "):  # for example "s riley"
-            text = choice[2:].strip()
-            if text:
-                search = text
-                items = apply_search()
-                page = 1
-            else:
-                print("Please enter some text to search for.")
-                clear_next = False
-
-        elif choice.startswith("page"):  # for example "page 3"
-            page_text = choice[4:].strip()
-            if not page_text.isdigit():
-                print("Please enter a valid key.")
-                clear_next = False
-            elif 1 <= int(page_text) <= total_pages:
-                page = int(page_text)
-            else:
-                print(f"Please enter a page from 1 to {total_pages}.")
-                clear_next = False
-
-        elif choice.isdigit():
-            number = int(choice)
-            if start < number <= start + len(page_items):
-                if open_item(items[number - 1]):
-                    return
-                all_items = load_items()  # reload so the screen shows changes
-                items = apply_search()
-            else:
-                print("Please choose a number shown on this page.")
-                clear_next = False
-
-        else:
-            print(f"Please enter a {item_name} number or enter a valid key.")
-            clear_next = False
-
-
 # Display patients or practitioners, 10 per page
 def show_users_by_role(connection, role):
     def get_users():
@@ -617,7 +530,11 @@ def show_users_by_role(connection, role):
         show_header()
 
         while True:
-            print("\n1. Edit details")
+            if selected_user[3] == "active":
+                print("\n1. Edit details")
+            else:
+                print("\n1. Edit details (not available while disabled)")
+
             print("2. Delete user")
 
             if selected_user[3] == "active":
@@ -649,8 +566,12 @@ def show_users_by_role(connection, role):
                 if selected_user[3] == "active":
                     if show_disable_user(connection, selected_user):
                         return True
-                else:
-                    print("Re-enable is not connected yet.")
+                elif show_enable_user(connection, selected_user):
+                    # Load the user again so the status is up to date
+                    for user in get_users():
+                        if user[0] == selected_user[0]:
+                            selected_user = user
+                    show_header()
 
             else:
                 print("Please enter 1, 2, 3 or B.")
@@ -704,7 +625,7 @@ def send_allocation_removed_emails(
 
     patient_body = (
         f"Your allocation to {old_mhwp_name} has been removed. "
-        f"You do not have an MHWP at the moment."
+        f"You will be reallocated to a new MHWP."
     )
     mhwp_body = (
         f"The patient {patient_name} has been removed from your allocation."
@@ -722,7 +643,7 @@ def send_allocation_change_emails(
     if reallocated:
         reason = "of the reallocation"
     else:
-        reason = "the patient's allocation was cancelled"
+        reason = "the patient's allocation has been cancelled"
 
     dates = format_booking_dates(cancelled)
     subject = "Appointments Cancellation Notification"
@@ -749,7 +670,7 @@ def change_allocation_for_patient(connection, patient):
     current_id = patient[4]
 
     if status != "active":
-        print(f"\n{patient_name} is disabled, re enable the user before any editing.")
+        print(f"\n{patient_name} is disabled. Re-enable the user before changing the allocation.")
         return False
 
     mhwps = get_active_mhwps(connection)
@@ -899,6 +820,9 @@ def show_allocation_menu(connection):
     def change_allocation(patient):
         change_allocation_for_patient(connection, patient)
 
+        # The list clears the screen next, so let the Admin read the result first
+        input("\nPress Enter to continue...")
+
     show_paged_list(
         load_items=get_patients,
         screen_title="MANAGE ALLOCATIONS",
@@ -935,12 +859,12 @@ def admin_menu(connection, admin_id):
                     "          MANAGE USERS\n"
                     "================================\n"
                     "1. Patients\n"
-                    "2. Practitioners / MHWPs\n"
+                    "2. MHWPs\n"
                 )
 
 
                 print("\nPress [B] to go back to the Admin menu\n")
-                action = input("Choose an option (1-2): ").strip().lower()
+                action = input("Choose an option [1-2]: ").strip().lower()
 
                 if action == "1":
                     show_users_by_role(connection, "patient")
@@ -967,4 +891,4 @@ def admin_menu(connection, admin_id):
             return
 
         else:
-            print("Please enter a number from 1 to 4.")
+            print("Please enter a number from [1-4].")

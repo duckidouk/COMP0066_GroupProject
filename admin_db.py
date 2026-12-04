@@ -1,4 +1,4 @@
-from datetime import date, timedelta, datetime
+from datetime import date, datetime, timedelta
 
 # A2a - Allocate an unallocated patient to an MHWP
 
@@ -119,7 +119,6 @@ def get_future_bookings_with_mhwp(connection, patient_id, mhwp_id):
 
 
 # A2b - Change a patient's MHWP, or remove it (mhwp_id of None)
-# Future bookings with the old MHWP are cancelled in the same save.
 # Returns (success, cancelled_bookings)
 
 def change_patient_allocation(connection, patient_id, mhwp_id):
@@ -143,7 +142,7 @@ def change_patient_allocation(connection, patient_id, mhwp_id):
 
     old_mhwp_id = patient[0]
 
-    # Check that the new MHWP is active (not needed when removing)
+    # Check that the new MHWP is active
     if mhwp_id is not None:
         mhwp = connection.execute(
             """
@@ -213,6 +212,14 @@ def get_users_for_edit(connection):
 
 
 # A3 - Update a patient's or MHWP's details
+
+# Check whether another user already has this email (ignores upper or lower case)
+def email_used_by_other_user(connection, email, user_id):
+    return connection.execute(
+        "SELECT 1 FROM users WHERE email = ? COLLATE NOCASE AND user_id != ? LIMIT 1;",
+        (email, user_id)
+    ).fetchone() is not None
+
 
 def update_user_detail(connection, user_id, field_number, new_value):
 
@@ -521,6 +528,26 @@ def disable_user(connection, user_id):
     return True
 
 
+
+
+# A5 - Re-enable a disabled user
+# Past allocations and cancelled bookings are not restored.
+
+def enable_user(connection, user_id):
+    with connection:
+        result = connection.execute(
+            """
+            UPDATE users
+            SET account_status = 'active',
+                disabled_at = NULL
+            WHERE user_id = ?
+              AND role IN ('patient', 'practitioner')
+              AND account_status = 'disabled'
+            """,
+            (user_id,)
+        )
+
+    return result.rowcount == 1
 
 
 # A7 - Get user information for the Admin summary

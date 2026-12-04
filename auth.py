@@ -1,12 +1,10 @@
 import getpass
-import re
 import sqlite3
 from datetime import datetime
 
-from utils import is_valid_email, is_valid_name
+from utils import is_valid_date_of_birth, is_valid_email, is_valid_name
 
 PRACTITIONER_REGISTRATION_PASSCODE = "BEST_DOCTOR"
-MAX_DATE_OF_BIRTH_AGE_YEARS = 200
 
 
 def username_exists(connection, username):
@@ -21,25 +19,6 @@ def email_exists(connection, email):
         "SELECT 1 FROM users WHERE email = ? COLLATE NOCASE LIMIT 1;",
         (email,),
     ).fetchone() is not None
-
-
-def _is_valid_date_of_birth(date_of_birth: str) -> bool:
-    if not isinstance(date_of_birth, str) or re.fullmatch(
-        r"[0-9]{4}-[0-9]{2}-[0-9]{2}", date_of_birth
-    ) is None:
-        return False
-    try:
-        birth_date = datetime.strptime(date_of_birth, "%Y-%m-%d").date()
-    except ValueError:
-        return False
-
-    today = datetime.now().date()
-    earliest_year = today.year - MAX_DATE_OF_BIRTH_AGE_YEARS
-    try:
-        earliest_date = today.replace(year=earliest_year)
-    except ValueError:
-        earliest_date = today.replace(year=earliest_year, day=28)
-    return earliest_date <= birth_date <= today
 
 
 def login(connection):
@@ -121,7 +100,7 @@ def register(connection):
 
     while True:
         date_of_birth = input("\nDate of birth (YYYY-MM-DD): ").strip()
-        if _is_valid_date_of_birth(date_of_birth):
+        if is_valid_date_of_birth(date_of_birth):
             break
         print(
             "\nEnter a valid date in YYYY-MM-DD format, no more than "
