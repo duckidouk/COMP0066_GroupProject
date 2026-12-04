@@ -166,32 +166,37 @@ def register(connection):
 
     created_at = datetime.now().isoformat(timespec="seconds")
     try:
-        cursor = connection.execute(
-            """
-            INSERT INTO users
-                (username, password, name, email, gender, date_of_birth, role, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?);
-            """,
-            (username, password, name, email, gender, date_of_birth, role, created_at),
-        )
-        if role == "patient":
-            connection.execute(
+        with connection:
+            cursor = connection.execute(
                 """
-                INSERT INTO patient_profiles (patient_id, emergency_contact_email)
-                VALUES (?, ?);
+                INSERT INTO users
+                    (username, password, name, email, gender, date_of_birth, role, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
                 """,
-                (cursor.lastrowid, emergency_contact_email),
+                (username, password, name, email, gender, date_of_birth, role, created_at),
             )
-        connection.commit()
+            if role == "patient":
+                connection.execute(
+                    """
+                    INSERT INTO patient_profiles (patient_id, emergency_contact_email)
+                    VALUES (?, ?);
+                    """,
+                    (cursor.lastrowid, emergency_contact_email),
+                )
     except sqlite3.IntegrityError:
-        connection.rollback()
         if username_exists(connection, username):
-            print("\nThat username is already taken.")
+            print("\nThat username is already taken.\n")
         elif email_exists(connection, email):
-            print("\nThat email address is already registered.")
+            print("\nThat email address is already registered.\n")
         else:
             raise
         return
+    except sqlite3.Error:
+        print(
+            "\nRegistration could not be completed due to a database error. "
+            "Please try again.\n"
+        )
+        return None
 
     print(f"\nRegistration successful. Welcome, {name}!\n")
 
