@@ -213,6 +213,14 @@ def get_users_for_edit(connection):
 
 # A3 - Update a patient's or MHWP's details
 
+# Check whether another user already has this email (ignores upper or lower case)
+def email_used_by_other_user(connection, email, user_id):
+    return connection.execute(
+        "SELECT 1 FROM users WHERE email = ? COLLATE NOCASE AND user_id != ? LIMIT 1;",
+        (email, user_id)
+    ).fetchone() is not None
+
+
 def update_user_detail(connection, user_id, field_number, new_value):
 
     # Check that the user exists and is active

@@ -1,27 +1,33 @@
 import math
 import sqlite3
 from datetime import datetime
-from utils import is_valid_name, is_valid_email, clear_screen
-from admin_reports import screen_reports
-from sending_emails import update_email_table
 
 from admin_db import (
-    get_patients_for_allocation_menu,
-    get_future_bookings_with_mhwp,
-    get_active_mhwps,
     change_patient_allocation,
-    get_user_details,
-    get_users_for_edit,
-    update_user_detail,
-    get_user_statuses,
-    get_patient_allocations,
+    delete_user,
+    disable_user,
+    email_used_by_other_user,
+    enable_user,
+    get_active_mhwps,
+    get_disable_impact,
+    get_future_bookings_with_mhwp,
     get_mhwp_patient_counts,
     get_mhwp_weekly_bookings,
+    get_patient_allocations,
+    get_patients_for_allocation_menu,
+    get_user_details,
+    get_user_statuses,
+    get_users_for_edit,
     get_weekly_booking_totals,
-    disable_user,
-    enable_user,
-    get_disable_impact,
-    delete_user
+    update_user_detail,
+)
+from admin_reports import screen_reports
+from sending_emails import update_email_table
+from utils import (
+    clear_screen,
+    is_valid_date_of_birth,
+    is_valid_email,
+    is_valid_name,
 )
 
 # Check that the Admin selects a valid menu number
@@ -38,7 +44,7 @@ def choose_number(prompt, maximum, back_to="the previous screen"):
         if choice.isdigit() and 1 <= int(choice) <= maximum:
             return int(choice)
 
-        print(f"Please enter a number from 1 to {maximum}, or B.")
+        print(f"Please enter a number [1 - {maximum}], or B.")
 
 # Ask the Admin to confirm an action
 
@@ -66,15 +72,6 @@ GENDERS = [
     ("prefer_not_to_say", "Prefer not to say")
 ]
 
-def is_valid_date_of_birth(value):
-    try:
-        born = datetime.strptime(value, "%Y-%m-%d")
-    except ValueError:
-        return False
-
-    return datetime(1900, 1, 1) <= born <= datetime.now()
-
-
 def readable_value(field_number, value):
     if field_number == 4:
         return dict(GENDERS).get(value, value)
@@ -82,7 +79,7 @@ def readable_value(field_number, value):
     return value or "not given"
 
 
-def ask_new_value(field_number):
+def ask_new_value(connection, user_id, field_number):
     if field_number == 4:
         print("\nChoose a gender:\n")
 
@@ -114,7 +111,15 @@ def ask_new_value(field_number):
             valid = 2 <= len(value) <= 60 and is_valid_name(value)
 
         elif field_number == 2:
-            valid = is_valid_email(value)
+            if not is_valid_email(value):
+                print("Invalid email. Please try again.")
+                continue
+
+            if email_used_by_other_user(connection, value, user_id):
+                print("That email address is already used by another user.")
+                continue
+
+            valid = True
 
         elif field_number == 5:
             valid = is_valid_date_of_birth(value)
@@ -127,7 +132,8 @@ def ask_new_value(field_number):
 
         if field_number == 5:
             print("Use the format YYYY-MM-DD, for example 1998-12-31. "
-                  "The year must be 1900 or later, and not in the future.")
+                  "The date must be real, not in the future, "
+                  "and not more than 200 years ago.")
         else:
             print("Invalid value. Please try again.")
 
@@ -182,7 +188,7 @@ def show_users_for_edit(connection, selected_user):
 
 
     # Step 7 - Ask for a new, valid value
-    new_value = ask_new_value(field_number)
+    new_value = ask_new_value(connection, selected_user[0], field_number)
 
     if new_value is None:
         print("Editing cancelled. No changes saved.")
@@ -746,7 +752,7 @@ def send_allocation_removed_emails(
 
     patient_body = (
         f"Your allocation to {old_mhwp_name} has been removed. "
-        f"You do not have an MHWP at the moment."
+        f"You will be reallocated to a new MHWP."
     )
     mhwp_body = (
         f"The patient {patient_name} has been removed from your allocation."
@@ -764,7 +770,7 @@ def send_allocation_change_emails(
     if reallocated:
         reason = "of the reallocation"
     else:
-        reason = "the patient's allocation was cancelled"
+        reason = "the patient's allocation has been cancelled"
 
     dates = format_booking_dates(cancelled)
     subject = "Appointments Cancellation Notification"
@@ -980,12 +986,12 @@ def admin_menu(connection, admin_id):
                     "          MANAGE USERS\n"
                     "================================\n"
                     "1. Patients\n"
-                    "2. Practitioners / MHWPs\n"
+                    "2. MHWPs\n"
                 )
 
 
                 print("\nPress [B] to go back to the Admin menu\n")
-                action = input("Choose an option (1-2): ").strip().lower()
+                action = input("Choose an option [1-2]: ").strip().lower()
 
                 if action == "1":
                     show_users_by_role(connection, "patient")
@@ -1012,4 +1018,4 @@ def admin_menu(connection, admin_id):
             return
 
         else:
-            print("Please enter a number from 1 to 4.")
+            print("Please enter a number from [1-4].")
