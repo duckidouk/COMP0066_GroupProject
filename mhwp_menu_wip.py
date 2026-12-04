@@ -23,7 +23,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             "          MHWP MENU\n"
             "================================\n\n"
             "1. Show calendar\n"
-            "2. Show patients' mood\n"
+            "2. Patients List\n"
             "3. Add to a patient record\n"
             "4. Log out\n"
         )
@@ -112,10 +112,17 @@ class mhwp:
 
             patient = numbered[choice]
 
-            self.show_patient_moods(
-                patient["patient_id"],
-                patient["patient_name"]
-            )
+            self.patient_options(patient)
+
+            # self.show_patient_moods(
+            #     patient["patient_id"],
+            #     patient["patient_name"]
+            # )
+
+
+    def patient_options(self, patient):
+        while True:
+            pass
 
     def show_patient_moods(self, patient_id, patient_name):
         os.system('clear')
@@ -610,3 +617,4 @@ class mhwp:
                     break
                 else:
                     print("Please enter 1, 2, 3 or b.")
+    def patient_list_flow(self, patientId):
