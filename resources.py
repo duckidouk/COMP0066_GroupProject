@@ -1,23 +1,22 @@
 '''
 Run this program to insert the emotions,resources and resource_emotions table into the database.
+Run it after schema.py and sample_data.py, so the sample prescriptions can find their patients.
 Chose these 25 resources from the most popular ones on the website.
 Have manually checked that these resources are all working.
+Emotions reference: NHS 111
 Emotions are manually linked to resources.
 '''
 
 import sqlite3
 
-conn = sqlite3.connect("therapy_link.db")
-cursor = conn.cursor()
-
-conn.execute("PRAGMA foreign_keys = ON;") 
-
+# Keyword search also matches these descriptions, so they include the everyday
+# words patients are likely to type (e.g. "stressed", "anxious", "depressed").
 emotions = [
-    ("Stress", "Feeling under pressure, overwhelmed or unable to cope with demands such as work, study or life changes."),
-    ("Anxiety", "Feeling worried, nervous, tense or afraid, sometimes with physical signs like a racing heart or restlessness."),
-    ("Low mood and depression", "Feeling sad, down, lonely or hopeless, losing interest in things, including after a loss or bereavement."),
-    ("Sleep problems", "Problems sleeping, getting to sleep or staying asleep. Insomnia."),
-    ("Tiredness/Low energy", "Feeling tired or exhausted(fatigue) most of the time, or tiring easily.")
+    ("Stress", "Feeling stressed, under pressure, overwhelmed or burnt out (burnout), or unable to cope with demands such as work, study, exams, deadlines, your job, family or life changes."),
+    ("Anxiety", "Feeling anxious, worried, nervous, tense, scared or afraid, for example before an interview, in social situations or in crowds. Worry, fear, panic, panicking or panic attacks, restlessness or a racing heart."),
+    ("Low mood and depression", "Feeling depressed, sad, unhappy, down, empty, lonely or hopeless, or losing interest in things. Includes grief and grieving after a loss, bereavement, breakup or divorce."),
+    ("Sleep problems", "Problems sleeping, getting to sleep or staying asleep, waking up too early, lying awake at night or having nightmares. Insomnia, sleepless nights."),
+    ("Tiredness/Low energy", "Feeling tired, exhausted, drained, overworked or worn out most of the time, low energy or fatigue, or tiring easily.")
 ]
 
 resources = [
@@ -127,15 +126,38 @@ resource_emotions = [
     ("Breathing Into Sleep", "Sleep problems")
 ]
 
-conn.executemany("INSERT OR IGNORE INTO emotions(name, description) VALUES(?,?)",emotions)
-conn.executemany("INSERT OR IGNORE INTO resources(name, url) VALUES(?,?)",resources)
-conn.executemany("""INSERT OR IGNORE INTO resource_emotions(resource_id, emotion_id) 
+# Sample prescriptions: (patient, practitioner, resource name, note, prescribed_at).
+# Each patient's practitioner matches their assignment in sample_data.py.
+sample_prescriptions = [
+    ("patient1", "mhwp1", "Stop The Anxiety Spiral: The Butterfly Hug", "Try this when you notice worry building up.", "2026-11-12T10:30:00"),
+    ("patient1", "mhwp1", "4-7-8 Breathing Technique (With Music)", "Listen before bed, three or four nights a week.", "2026-11-12T10:30:00"),
+    ("patient2", "mhwp2", "Stress & Anxiety Buster: Two-Minute Mindful Release", "Use it during work breaks when you feel under pressure.", "2026-11-13T11:30:00"),
+    ("patient3", "mhwp3", "Self-Compassion Break", "Once a day, ideally in the morning.", "2026-11-23T09:30:00"),
+]
+
+def seed_resources(connection):
+    # Update descriptions of existing emotions so changes here reach an existing database.
+    connection.executemany("""INSERT INTO emotions(name, description) VALUES(?,?)
+    ON CONFLICT(name) DO UPDATE SET description = excluded.description
+""",emotions)
+    connection.executemany("INSERT OR IGNORE INTO resources(name, url) VALUES(?,?)",resources)
+    connection.executemany("""INSERT OR IGNORE INTO resource_emotions(resource_id, emotion_id) 
     SELECT resources.resource_id, emotions.emotion_id
     FROM resources, emotions
     WHERE resources.name = ? AND emotions.name = ?
 """,resource_emotions)
 
-                                                           
-conn.commit()
+    # Only inserted when the sample users exist, so run sample_data.py first.
+    connection.executemany("""INSERT OR IGNORE INTO prescribed_resources
+        (patient_id, practitioner_id, resource_id, note, prescribed_at, source)
+    SELECT patients.user_id, practitioners.user_id, resources.resource_id, ?, ?, 'practitioner'
+    FROM users AS patients, users AS practitioners, resources
+    WHERE patients.username = ? AND practitioners.username = ? AND resources.name = ?
+""",[(note, prescribed_at, patient, practitioner, resource)
+     for patient, practitioner, resource, note, prescribed_at in sample_prescriptions])
 
-conn.close()
+
+if __name__ == "__main__":
+    with sqlite3.connect("therapy_link.db") as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        seed_resources(connection)
