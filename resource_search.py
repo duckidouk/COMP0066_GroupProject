@@ -137,6 +137,93 @@ def recommend_automatic_resources(
             inserted += cursor.rowcount
     return inserted
 
+def get_resources_for_recommendation(connection):
+    return connection.execute(
+        """
+        SELECT resource_id, name, url
+        FROM resources
+        ORDER BY name COLLATE NOCASE, resource_id
+        """
+    ).fetchall()
+
+def select_resource(resources):
+    page = 0
+    total_pages = (len(resources) + RESOURCE_PAGE_SIZE - 1) // RESOURCE_PAGE_SIZE
+
+    while True:
+        start = page * RESOURCE_PAGE_SIZE
+        end = min(start + RESOURCE_PAGE_SIZE, len(resources))
+        page_rows = [
+            (str(index + 1), name, url)
+            for index, (_, name, url) in enumerate(resources[start:end], start=start)
+        ]
+        print()
+        display_table(("#", "Resource", "URL"), page_rows)
+
+        if total_pages == 1:
+            prompt = f"\nType a resource number 1-{len(resources)} or b to go back: "
+        else:
+            print(f"\nPage {page + 1} of {total_pages}")
+            prompt = (
+                f"Type a resource number {start + 1}-{end}, n for the next page, "
+                "p for the previous page, or b to go back: "
+            )
+        choice = input(prompt).strip().casefold()
+
+        if choice == "b":
+            return None
+        if choice.isdigit():
+            number = int(choice)
+            if start < number <= end:
+                return resources[number - 1]
+            print(f"Please choose a resource number from {start + 1} to {end}.")
+        elif choice == "n" and total_pages > 1:
+            if page < total_pages - 1:
+                page += 1
+            else:
+                print("\nThis is the last page.")
+        elif choice == "p" and total_pages > 1:
+            if page > 0:
+                page -= 1
+            else:
+                print("\nThis is the first page.")
+        else:
+            print("\nPlease enter a listed resource number, n, p or b.")
+
+def add_practitioner_recommendation(
+    connection,
+    patient_id,
+    practitioner_id,
+    resource_id,
+):
+    prescribed_at = datetime.now().isoformat(timespec="seconds")
+    with connection:
+        cursor = connection.execute(
+            """
+            INSERT OR IGNORE INTO prescribed_resources
+                (patient_id, resource_id, practitioner_id, note,
+                 prescribed_at, source)
+            SELECT ?, resources.resource_id, ?, NULL, ?, 'practitioner'
+            FROM resources
+            WHERE resources.resource_id = ?
+              AND EXISTS (
+                  SELECT 1
+                  FROM patient_profiles
+                  WHERE patient_id = ?
+                    AND assigned_practitioner_id = ?
+              )
+            """,
+            (
+                patient_id,
+                practitioner_id,
+                prescribed_at,
+                resource_id,
+                patient_id,
+                practitioner_id,
+            ),
+        )
+    return cursor.rowcount == 1
+
 def get_unread_recommendation_count(connection, patient_id):
     row = connection.execute(
         """

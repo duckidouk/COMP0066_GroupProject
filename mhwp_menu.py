@@ -8,6 +8,11 @@ from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
 from suicide_warning import resolve_suicide_warning_alert
+from resource_search import (
+    add_practitioner_recommendation,
+    get_resources_for_recommendation,
+    select_resource,
+)
 DATABASE_PATH = "therapy_link.db"
 
 connection = sqlite3.connect(DATABASE_PATH)
@@ -237,12 +242,12 @@ class mhwp:
                 "3. Add a condition. \n"
                 "4. Remove a condition. \n"
                 "5. Add a note. \n"
-                "6. Ressource recommendation. [TO BE IMPLEMENTED] \n"
+                "6. Recommend a resource. \n"
                 "7. Notifications. [TO BE IMPLEMENTED] \n"
 
             )
 
-            choice = input("Choose an option (1-6), or B to return: \n").strip().lower()
+            choice = input("Choose an option (1-7), or B to return: \n").strip().lower()
 
             match choice:
 
@@ -297,6 +302,11 @@ class mhwp:
                         )
                     except Exception as e:
                         print(f"Error: {e}")
+                case "6":
+                    self.recommend_resource_flow(
+                        patient["patient_id"],
+                        patient["patient_name"],
+                    )
                 case "b":
                     break
                 case _:
@@ -784,6 +794,57 @@ class mhwp:
             print(f"Note saved at {when:%d %b %Y %H:%M:%S}.")
 
         # self.b_for_return()
+
+    def recommend_resource_flow(self, patient_id, patient_name):
+        try:
+            is_assigned = self.is_my_patient(patient_id)
+            resources = get_resources_for_recommendation(self.connection)
+        except sqlite3.Error as error:
+            print(f"\nCould not load resources because of a database error: {error}")
+            self.b_for_return()
+            return
+
+        if not is_assigned:
+            print("This patient is not assigned to you.")
+            self.b_for_return()
+            return
+
+        if not resources:
+            print("\nThere are no resources available to recommend.")
+            self.b_for_return()
+            return
+
+        selected_resource = select_resource(resources)
+        if selected_resource is None:
+            return
+        resource_id, resource_name, resource_url = selected_resource
+
+        print(f"\nSelected resource: {resource_name}\n{resource_url}")
+        if not user_confirmation(f"Recommend {resource_name} to {patient_name}"):
+            print("No recommendation made.")
+            self.b_for_return()
+            return
+
+        try:
+            saved = add_practitioner_recommendation(
+                self.connection,
+                patient_id,
+                self.practitioner_id,
+                resource_id,
+            )
+            still_assigned = self.is_my_patient(patient_id) if not saved else True
+        except sqlite3.Error as error:
+            print(f"\nCould not save the recommendation because of a database error: {error}")
+            self.b_for_return()
+            return
+
+        if saved:
+            print(f"\n{resource_name} was recommended to {patient_name}.")
+        elif not still_assigned:
+            print("\nThe recommendation was not saved because this patient is no longer assigned to you.")
+        else:
+            print(f"\n{resource_name} has already been recommended to {patient_name}.")
+        self.b_for_return()
 
 
 
