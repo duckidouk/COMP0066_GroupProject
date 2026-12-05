@@ -898,6 +898,47 @@ SAMPLE_JOURNAL_ENTRIES = [
     ("patient62", "I have been thinking about self-harm and would like support."),
 ]
 
+# Fictional journal history for every sample patient. Thirty entries each also
+# provide three pages of results with the journal list's default page size.
+JOURNAL_ENTRY_TEXTS = [
+    "I woke up feeling tense about the day ahead. Writing a short list of priorities helped me decide where to start instead of trying to do everything at once.",
+    "The morning was quiet and I managed to have breakfast before checking my phone. It felt good to begin the day without rushing.",
+    "I found it difficult to concentrate during a lecture today. I took a break afterwards and returned to my notes in smaller sections.",
+    "I went for a walk in the park after lunch. I noticed the cold air, the sound of traffic and the leaves on the path. Paying attention to those details helped me feel more present.",
+    "A friend asked how I was doing and I gave a more honest answer than usual. I felt nervous at first, but the conversation was kinder than I expected.",
+    "I slept badly and felt tired throughout the morning. I kept my plans simple and tried to avoid judging the whole day by how it started.",
+    "Today I cooked a meal instead of skipping dinner. The kitchen was messy afterwards, but I was pleased that I had made time to look after myself.",
+    "I worried about an upcoming deadline for much of the afternoon. Breaking the work into one small task made it easier to begin, even though the worry did not disappear completely.",
+    "I spent some time listening to music with my phone on silent. It was a welcome pause from messages and reminders.",
+    "I cancelled a social plan because I felt overwhelmed. I would like to talk about how to recognise when I need rest and when I am avoiding something that matters to me.",
+    "I tried a breathing exercise before leaving home. I still felt anxious on the journey, but I managed to arrive and stay for the activity.",
+    "The day felt fairly ordinary. I did some laundry, answered a message and watched a programme in the evening. I want to remember that an ordinary day can still be a useful day.",
+    "I compared my progress with other people's and ended up feeling discouraged. Later I wrote down two things I have improved at since last month.",
+    "I had a disagreement with someone close to me. I stepped away for a while before replying, which helped me explain what had upset me more calmly.",
+    "I finished a task that I had been putting off. It took less time than I expected, and I felt relieved once it was done.",
+    "I noticed my shoulders were tense while I was working. Standing up, stretching and getting a drink helped me feel more comfortable.",
+    "I felt lonely this evening, so I sent a message to a friend rather than waiting for someone to contact me. We arranged a short call for tomorrow.",
+    "I enjoyed reading a few pages of a book before bed. I did not finish the chapter, but I liked having something quiet to focus on.",
+    "Travelling on a busy bus made me anxious today. I used the grounding exercise we discussed and noticed that I stayed on until my stop.",
+    "I was frustrated that my energy was lower than yesterday. I changed my plans and completed one essential task rather than abandoning the whole list.",
+    "I spent time outdoors with someone I trust. We talked about everyday things, and I appreciated having company without feeling that I needed to explain everything.",
+    "I checked my messages repeatedly while trying to work. Tomorrow I would like to try leaving my phone across the room for one short study session.",
+    "I felt proud after asking for clarification instead of pretending I understood. It made the task less confusing and reminded me that asking questions is allowed.",
+    "I had a difficult afternoon and became tearful without knowing exactly why. After resting for a while, I wrote down what had happened earlier in the day to discuss at my next appointment.",
+    "I made a small plan for the weekend that includes both rest and one activity outside the house. Keeping it realistic feels more helpful than making a very full schedule.",
+    "I noticed that missing lunch affected my concentration and patience. I want to mention the connection between meals, energy and mood at my next session.",
+    "I was nervous before a group activity, but I stayed for the first half hour. I spoke to one person and felt pleased that I had given it a try.",
+    "Morning reflection:\nI felt unsettled when I woke up and was unsure what I needed.\n\nEvening reflection:\nA short walk and a conversation helped. I am still tired, but the day felt more manageable by the end.",
+    "Things I want to discuss at my next appointment:\n- Finding a steadier sleep routine.\n- Managing worry before deadlines.\n- Making time for friends without overloading my week.",
+    "Looking back over recent entries, I can see a mixture of easier and harder days. Small routines have been useful, although they have not made every day easy. I would like to talk about which changes feel sustainable and what to try when my usual routine is interrupted.",
+]
+
+SAMPLE_JOURNAL_ENTRIES.extend(
+    (username, content)
+    for username, _, _ in SAMPLE_PATIENT_PROFILES
+    for content in JOURNAL_ENTRY_TEXTS
+)
+
 SAMPLE_PATIENT_NOTES = [
     ("patient1", "mhwp1", "Discussed grounding techniques and agreed to review them next session."),
     ("patient2", "mhwp2", "Patient identified taking regular breaks as a helpful coping strategy."),
@@ -1127,7 +1168,13 @@ def seed_sample_data():
                     INSERT INTO journal_entries (patient_id, content, created_at)
                     VALUES (?, ?, ?)
                     """,
-                    (patient_id, content, "2026-11-10T10:00:00"),
+                    (
+                        patient_id,
+                        content,
+                        random_datetime(mood_start_date, mood_end_date).isoformat(
+                            timespec="seconds"
+                        ),
+                    ),
                 )
                 journal_entry_id = cursor.lastrowid
             else:

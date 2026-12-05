@@ -9,7 +9,7 @@ from patient_menu import patient_menu
 from sample_data import seed_sample_data
 from resources import seed_resources
 from schema import initialize_schema
-
+from utils import clear_screen
 DATABASE_PATH = "therapy_link.db"
 #REMEMBER TO ENTER THE SMTP TOKEN TO ENSURE THAT YOU CAN SEND THE EMAIL TO THE PATIENT AND RECEIPIENT
 
@@ -70,10 +70,13 @@ def main():
                 print("\nPlease choose 1, 2, or 3.\n")
 
             if choice == "1":
+                clear_screen()
                 user = login(connection)
                 if user is not None:
+                    clear_screen()
                     run_user_menu(connection, user)
             elif choice == "2":
+                clear_screen()
                 user = register(connection)
                 if user is not None:
                     run_user_menu(connection, user)
