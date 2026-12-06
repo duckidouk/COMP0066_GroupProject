@@ -163,16 +163,17 @@ def resolve_suicide_warning_alert(
     if resolution_note is None or not resolution_note.strip():
         raise ValueError("A resolution note is required.")
     note = resolution_note.strip()
+    resolved_at = datetime.now().isoformat(timespec="seconds")
 
     cursor = connection.execute(
         """
         UPDATE suicide_warning_alerts
-        SET status = 'resolved', resolution_note = ?
+        SET status = 'resolved', resolution_note = ?, resolved_at = ?
         WHERE alert_id = ?
           AND recipient_practitioner_id = ?
           AND status = 'open'
         """,
-        (note, alert_id, practitioner_id),
+        (note, resolved_at, alert_id, practitioner_id),
     )
     return cursor.rowcount == 1
 
