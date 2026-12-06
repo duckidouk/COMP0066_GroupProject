@@ -1,7 +1,6 @@
 import sqlite3
 import datetime
 import os
-import pandas as pd
 from utils import show_paged_list
 # import matplotlib.pyplot as plt
 from patient_booking_appointment import user_confirmation
@@ -11,6 +10,7 @@ from suicide_warning import resolve_suicide_warning_alert
 from patient_view_emails import email_list
 from resource_search import (
     add_practitioner_recommendation,
+    display_table,
     get_resources_for_recommendation,
     select_resource,
 )
@@ -348,7 +348,7 @@ class mhwp:
                 ON pp.patient_id = me.patient_id
             WHERE pp.assigned_practitioner_id = ?
                 AND pp.patient_id = ?
-            ORDER BY datetime(me.created_at), me.mood_entry_id
+            ORDER BY datetime(me.created_at) DESC, me.mood_entry_id DESC
             """,
             (self.practitioner_id, patient_id)
         ).fetchall()
@@ -363,25 +363,17 @@ class mhwp:
         if not rows:
             print("\nThis patient has no mood entries yet.")
         else:
-
-            df = pd.DataFrame(
-                {
-                    "Mood": f"{row['score']}/6",
-                    "Entry": row['comment'],
-                    "Date" : row['created_at']
-                }
+            table_rows = [
+                (
+                    datetime.datetime.fromisoformat(row["created_at"]).strftime(
+                        "%d %b, %I:%M %p"
+                    ),
+                    f"{row['score']}/6",
+                    row["comment"] or "",
+                )
                 for row in rows
-            )
-            # convert dates --> then sorts by earliest to oldest
-            df["Date"] = pd.to_datetime(df["Date"])
-            df = df.sort_values("Date", ascending=False)
-
-            # format dates
-            df["Date"] = df["Date"].dt.strftime("%d %b, %I:%M %p")
-
-            lines = df.to_string(index=False).splitlines()
-            lines[0] = f"\033[1m{lines[0]}\033[0m"
-            print("\n".join(lines))
+            ]
+            display_table(("Date", "Mood", "Entry"), table_rows)
         self.b_for_return()
 
 
