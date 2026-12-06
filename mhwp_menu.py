@@ -442,9 +442,7 @@ class mhwp:
             today = datetime.date.today()
             last_day = today + datetime.timedelta(days=14)
             print("\n")
-            show_month(self.connection, self.practitioner_id, None, today.year, today.month, today, last_day)
-            if last_day.month != today.month:
-                show_month(self.connection, self.practitioner_id, None, last_day.year, last_day.month, today, last_day)
+            show_month(self.connection, self.practitioner_id, None, today, last_day)
 
             groups = (
                 ("Confirmed Bookings", [r for r in appointments if r["status"] == "confirmed"], True),
