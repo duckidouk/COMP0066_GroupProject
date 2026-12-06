@@ -1,7 +1,7 @@
 import sqlite3
 import datetime
 import os
-from utils import show_paged_list
+from utils import display_table, show_paged_list
 # import matplotlib.pyplot as plt
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
@@ -10,7 +10,6 @@ from suicide_warning import resolve_suicide_warning_alert
 from patient_view_emails import email_list
 from resource_search import (
     add_practitioner_recommendation,
-    display_table,
     get_resources_for_recommendation,
     select_resource,
 )
