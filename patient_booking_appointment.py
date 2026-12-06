@@ -358,6 +358,9 @@ def booking_flow(connection,patient_id):
         if appointment_id is not None:
             return appointment_id
 
+        input("Press Enter to go back to Appointment menu")
+        return
+
 #----------------- Booking Summary and Cancellation ---------------------------------------------
 #THIS SECTION IS FOR VIEWING THE APPOINTMENTS (WHEN THE PATIENT PRESSES 2 ON THE APPOINTMENT MENU)
 

@@ -8,6 +8,7 @@ from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
 from suicide_warning import resolve_suicide_warning_alert
+from patient_view_emails import email_list
 from resource_search import (
     add_practitioner_recommendation,
     get_resources_for_recommendation,
@@ -51,6 +52,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             "1. Show calendar\n"
             "2. Patients List\n"
             "3. Suicide alerts\n"
+            "4. View Email Logs\n"
             "b. Log out\n"
         )
         choice = input("Choose an option (1-3), or B to logout: \n").strip()
@@ -76,6 +78,10 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             case "3":
                 os.system('clear')
                 practitioner.suicide_alert_menu()
+
+            case "4":
+                os.system('clear')
+                practitioner.getemails()                
 
             case "b":
                 os.system('clear')
@@ -243,8 +249,6 @@ class mhwp:
                 "4. Remove a condition. \n"
                 "5. Add a note. \n"
                 "6. Recommend a resource. \n"
-                "7. Notifications. [TO BE IMPLEMENTED] \n"
-
             )
 
             choice = input("Choose an option (1-7), or B to return: \n").strip().lower()
@@ -310,7 +314,7 @@ class mhwp:
                 case "b":
                     break
                 case _:
-                    print("please print a number between 1-5: \n")
+                    print("please print a number between 1-6: \n")
             # self.show_patient_moods(
             #     patient["patient_id"],
             #     patient["patient_name"]
@@ -946,3 +950,7 @@ class mhwp:
             search_columns=(0,),
             search_hint="journal content"
        )
+
+
+    def getemails(self):
+        return email_list(self.connection,self.practitioner_id)
