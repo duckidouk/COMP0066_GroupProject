@@ -51,9 +51,10 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             "1. Show calendar\n"
             "2. Patients List\n"
             "3. Suicide alerts\n"
+            "4. Notifications [To be implemented] \n"
             "b. Log out\n"
         )
-        choice = input("Choose an option (1-3), or B to logout: \n").strip()
+        choice = input("Choose an option (1-3), or [B] to logout: \n").strip()
 
         match choice:
 
@@ -76,6 +77,8 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             case "3":
                 os.system('clear')
                 practitioner.suicide_alert_menu()
+            case "4":
+                print("Notifications to be implemented")
 
             case "b":
                 os.system('clear')
@@ -241,13 +244,12 @@ class mhwp:
                 "2. Look at patient's Mood entries. \n"
                 "3. Add a condition. \n"
                 "4. Remove a condition. \n"
-                "5. Add a note. \n"
+                "5. Look at your notes. \n"
                 "6. Recommend a resource. \n"
-                "7. Notifications. [TO BE IMPLEMENTED] \n"
 
             )
 
-            choice = input("Choose an option (1-7), or B to return: \n").strip().lower()
+            choice = input("Choose an option (1-6), or [B] to return: \n").strip().lower()
 
             match choice:
 
@@ -303,18 +305,17 @@ class mhwp:
                     except Exception as e:
                         print(f"Error: {e}")
                 case "6":
-                    self.recommend_resource_flow(
-                        patient["patient_id"],
-                        patient["patient_name"],
-                    )
+                    try:
+                        self.recommend_resource_flow(
+                            patient["patient_id"],
+                            patient["patient_name"],
+                        )
+                    except Exception as e:
+                        print(f"Error: {e}")
                 case "b":
                     break
                 case _:
-                    print("please print a number between 1-5: \n")
-            # self.show_patient_moods(
-            #     patient["patient_id"],
-            #     patient["patient_name"]
-            # )
+                    print("please print a number between (1-6): \n")
 
     def show_patient_moods(self, patient_id, patient_name):
         os.system('clear')
