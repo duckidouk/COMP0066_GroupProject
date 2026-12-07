@@ -94,6 +94,7 @@ def show_paged_list(
             print(f"Showing {len(items)} of {len(all_items)} for '{search}'")
         print()
         print(column_titles)
+        print("-" * len(column_titles))
 
         for number, item in enumerate(page_items, start + 1):
             print(make_row_text(number, item))

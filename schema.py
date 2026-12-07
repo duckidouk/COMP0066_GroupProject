@@ -63,7 +63,18 @@ SCHEMA_SQL = """
             REFERENCES users(user_id),
         status            TEXT NOT NULL DEFAULT 'open'
             CHECK (status IN ('open', 'resolved')),
+        resolution_note   TEXT,
         created_at        TEXT NOT NULL,
+        admin_action      TEXT
+            CHECK (admin_action IN ('contacted', 'allocated')),
+        admin_action_at   TEXT,
+        acknowledged_at   TEXT,
+        acknowledged_by   INTEGER
+            REFERENCES users(user_id),
+        resolved_at       TEXT,
+        resolved_by       INTEGER
+            REFERENCES users(user_id),
+        admin_notified_at TEXT,
         CHECK (
             (mood_entry_id IS NOT NULL AND journal_entry_id IS NULL) OR
             (mood_entry_id IS NULL AND journal_entry_id IS NOT NULL)
@@ -185,6 +196,24 @@ SCHEMA_SQL = """
         PRIMARY KEY (resource_id, emotion_id)
     );
 
+    -- Resources recommended by a practitioner or by automatic keyword matching.
+    -- The same resource cannot be recommended to the same patient twice.
+    CREATE TABLE IF NOT EXISTS prescribed_resources (
+        prescription_id INTEGER PRIMARY KEY,
+        patient_id      INTEGER NOT NULL
+            REFERENCES users(user_id) ON DELETE CASCADE,
+        resource_id     INTEGER NOT NULL
+            REFERENCES resources(resource_id) ON DELETE CASCADE,
+        practitioner_id INTEGER
+            REFERENCES users(user_id) ON DELETE SET NULL,
+        note            TEXT,
+        prescribed_at   TEXT NOT NULL,
+        source          TEXT NOT NULL
+                        CHECK (source IN ('practitioner', 'automatic')),
+        read_at         TEXT,
+        UNIQUE (patient_id, resource_id)
+    );
+
     CREATE TABLE IF NOT EXISTS emails (
         email_id    INTEGER PRIMARY KEY,
         to_user_id  INTEGER
@@ -196,7 +225,6 @@ SCHEMA_SQL = """
     );
 
 """
-
 
 def initialize_schema(connection: sqlite3.Connection) -> None:
     connection.execute("PRAGMA foreign_keys = ON")
