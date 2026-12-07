@@ -70,6 +70,7 @@ def count_mhwp_patients(connection, mhwp_id):
         (mhwp_id,)
     ).fetchone()["patient_count"]
 
+
 # A2a - Allocate an unallocated patient to an MHWP
 
 def get_patients_for_allocation_menu(connection):
@@ -402,6 +403,7 @@ def record_patient_alerts_handling(connection, patient_id, action):
     )
 
 
+# Move a practitioner's suicide warning alerts to the Admin queue
 def move_practitioner_alerts_to_admin_queue(connection, mhwp_id):
     connection.execute(
         """
@@ -613,6 +615,7 @@ def disable_user(connection, user_id):
 
     # Step 3 - Remove affected patient allocations
     if user["role"] == "patient":
+        route_open_alerts_to_admin_queue(connection, user_id)
         connection.execute(
             """
             UPDATE patient_profiles

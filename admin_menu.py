@@ -55,7 +55,6 @@ def choose_number(
 
         print(f"Please enter a number [1 - {maximum}], or [B].")
 
-# Ask the Admin to confirm an action
 
 def confirm_action(prompt, back_to="the previous screen"):
     print(f"\nPress [B] to go back to {back_to}")
@@ -72,7 +71,6 @@ def confirm_action(prompt, back_to="the previous screen"):
         else:
             print("Please enter [Y], [N], or [B].")
 
-# A3 - Ask for a new value and validate it
 
 GENDERS = [
     ("female", "Female"),

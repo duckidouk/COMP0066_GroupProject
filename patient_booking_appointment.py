@@ -165,7 +165,7 @@ def get_practitioner_name(connection, practitioner_id):
     return result["name"] if result else "Not Available"
 
 #USING CALENDAR LIBRARY TO SHOW THE CALENDAR IN A NICE FORMAT. SHOWS ONLY MONDAY TO FRIDAY (BLANKED OUT SAT AND SUNDAY)
-def show_month(connection, practitioner_id, patient_id, first_day, last_day, framed=False):
+def show_month(connection, practitioner_id, patient_id, first_day, last_day):
     range_start = datetime.datetime.combine(first_day, datetime.time.min).isoformat(timespec="seconds")
     range_end = datetime.datetime.combine(last_day + datetime.timedelta(1), datetime.time.min).isoformat(timespec="seconds")
     rows = connection.execute(
@@ -186,12 +186,7 @@ def show_month(connection, practitioner_id, patient_id, first_day, last_day, fra
 
     year, month = first_day.year, first_day.month
     while (year, month) <= (last_day.year, last_day.month):
-        title = f"{calendar.month_name[month]} {year}".center(27)
-        if framed:
-            # Admin view: a dash line above the month, and a bold month title
-            print("-" * 32)
-            title = f"\033[1m{title}\033[0m"
-        print(title)
+        print(f"{calendar.month_name[month]} {year}".center(27))
         print("Mo  Tu  We  Th  Fr  Sa  Su")
         for week in calendar.monthcalendar(year, month):
             week[-2] = 0 #Saturday = empty --> PRACTIONERS DONT WORK ON WEEKENDS
@@ -346,7 +341,7 @@ def booking_flow(connection,patient_id):
         
         if start_date.weekday() in (5,6) and end_date.weekday() in (5,6):
             #print(start_date.weekday,end_date.weekday)
-            print("Practitioners do not work on Saturday and Sundays, kindly select a range between Monday-Friday")        
+            print("\nPractitioners do not work on Saturday and Sundays, kindly select a range between Monday-Friday")        
         if not slots: 
             input("\nPress Enter to return to the patient menu.")
             return
@@ -361,7 +356,10 @@ def booking_flow(connection,patient_id):
 
         appointment_id = make_appointment(connection, patient_id, practitioner_id, chosen,practitioner_name)
         if appointment_id is not None:
+            input("Press Enter to go back to Appointment menu")
             return appointment_id
+
+        
 
 #----------------- Booking Summary and Cancellation ---------------------------------------------
 #THIS SECTION IS FOR VIEWING THE APPOINTMENTS (WHEN THE PATIENT PRESSES 2 ON THE APPOINTMENT MENU)
@@ -448,12 +446,15 @@ def booking_summary_flow(connection, patient_id):
 
         if not user_confirmation("Cancel this appointment?"):
             print("Nothing was cancelled.")
+            input("\nPress Enter to return to the patient menu.")
             continue
         if cancel_appointment(connection, index[int(choice)], patient_id):
             print("Your appointment has been cancelled. A confirmation email has been sent.")
+            input("\nPress Enter to return to the patient menu.")
             return
         else:
             print("That appointment could not be cancelled.")
+            input("\nPress Enter to return to the patient menu.")
             return
 
 #----------------- Running the Query / Testing ---------------------------------------------
