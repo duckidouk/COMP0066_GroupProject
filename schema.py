@@ -64,8 +64,17 @@ SCHEMA_SQL = """
         status            TEXT NOT NULL DEFAULT 'open'
             CHECK (status IN ('open', 'resolved')),
         resolution_note   TEXT,
-        resolved_at       TEXT,
         created_at        TEXT NOT NULL,
+        admin_action      TEXT
+            CHECK (admin_action IN ('contacted', 'allocated')),
+        admin_action_at   TEXT,
+        acknowledged_at   TEXT,
+        acknowledged_by   INTEGER
+            REFERENCES users(user_id),
+        resolved_at       TEXT,
+        resolved_by       INTEGER
+            REFERENCES users(user_id),
+        admin_notified_at TEXT,
         CHECK (
             (mood_entry_id IS NOT NULL AND journal_entry_id IS NULL) OR
             (mood_entry_id IS NULL AND journal_entry_id IS NOT NULL)
@@ -216,7 +225,6 @@ SCHEMA_SQL = """
     );
 
 """
-
 
 def initialize_schema(connection: sqlite3.Connection) -> None:
     connection.execute("PRAGMA foreign_keys = ON")

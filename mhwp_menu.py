@@ -1,12 +1,16 @@
 import sqlite3
 import datetime
 import os
+import pandas as pd
 from utils import display_table, show_paged_list
 # import matplotlib.pyplot as plt
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
-from suicide_warning import resolve_suicide_warning_alert
+from suicide_warning import (
+    acknowledge_suicide_warning_alert,
+    resolve_suicide_warning_alert,
+)
 from patient_view_emails import email_list
 from resource_search import (
     add_practitioner_recommendation,
@@ -47,7 +51,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             "4. View Email Logs\n"
             "b. Log out\n"
         )
-        choice = input("Choose an option (1-3), or B to logout: \n").strip()
+        choice = input("Choose an option (1-4), or B to logout: \n").strip()
 
         match choice:
 
@@ -108,6 +112,7 @@ class mhwp:
             alerts = self.connection.execute(
                 """
                 SELECT swa.alert_id, u.name AS patient_name, swa.created_at,
+                       swa.acknowledged_at,
                        CASE WHEN swa.mood_entry_id IS NOT NULL
                             THEN 'mood' ELSE 'journal' END AS entry_type,
                        COALESCE(me.comment, je.content) AS entry_content
@@ -138,9 +143,10 @@ class mhwp:
                 return
 
             for number, alert in enumerate(alerts, start=1):
+                seen_marker = " (seen)" if alert["acknowledged_at"] else ""
                 print(
                     f"{number}. {alert['patient_name']} - "
-                    f"{alert['created_at']}"
+                    f"{alert['created_at']}{seen_marker}"
                 )
 
             choice = input(
@@ -155,6 +161,12 @@ class mhwp:
                 continue
 
             alert = alerts[int(choice) - 1]
+            with self.connection:
+                acknowledge_suicide_warning_alert(
+                    self.connection,
+                    alert["alert_id"],
+                    self.practitioner_id,
+                )
             print(
                 f"\nPatient: {alert['patient_name']}\n"
                 f"Entry type: {alert['entry_type']}\n"
