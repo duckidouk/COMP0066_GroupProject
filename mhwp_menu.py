@@ -2,12 +2,16 @@ import sqlite3
 import datetime
 import os
 import pandas as pd
-from utils import show_paged_list
+from utils import display_table, show_paged_list
 # import matplotlib.pyplot as plt
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
-from suicide_warning import resolve_suicide_warning_alert
+from suicide_warning import (
+    acknowledge_suicide_warning_alert,
+    resolve_suicide_warning_alert,
+)
+from patient_view_emails import email_list
 from resource_search import (
     add_practitioner_recommendation,
     get_resources_for_recommendation,
@@ -26,14 +30,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
 
     while True:
         os.system('clear')
-        open_alert_count = connection.execute(
-            """
-            SELECT COUNT(*)
-            FROM suicide_warning_alerts
-            WHERE recipient_practitioner_id = ? AND status = 'open'
-            """,
-            (user["user_id"],),
-        ).fetchone()[0]
+        open_alert_count = practitioner.get_open_suicide_alert_count()
 
         print(
             "\n================================\n"
@@ -51,10 +48,10 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
             "1. Show calendar\n"
             "2. Patients List\n"
             "3. Suicide alerts\n"
-            "4. Notifications [To be implemented] \n"
+            "4. View Email Logs\n"
             "b. Log out\n"
         )
-        choice = input("Choose an option (1-3), or [B] to logout: \n").strip()
+        choice = input("Choose an option (1-4), or B to logout: \n").strip()
 
         match choice:
 
@@ -78,7 +75,8 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                 os.system('clear')
                 practitioner.suicide_alert_menu()
             case "4":
-                print("Notifications to be implemented")
+                os.system('clear')
+                practitioner.getemails()
 
             case "b":
                 os.system('clear')
@@ -89,7 +87,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
                     print(f"Error: {e}")
 
             case _:
-                print("please print a number between 1-5: \n")
+                print("please print a number between 1-4: \n")
 
 
 
@@ -103,11 +101,17 @@ class mhwp:
         self.practitioner_id = practitioner_id
         self.connection = connection
 
-    def suicide_alert_menu(self):
+    def suicide_alert_menu(self, patient_id=None):
+        if patient_id is not None and not self.is_my_patient(patient_id):
+            print("This patient is not assigned to you.")
+            self.b_for_return()
+            return
+
         while True:
             alerts = self.connection.execute(
                 """
                 SELECT swa.alert_id, u.name AS patient_name, swa.created_at,
+                       swa.acknowledged_at,
                        CASE WHEN swa.mood_entry_id IS NOT NULL
                             THEN 'mood' ELSE 'journal' END AS entry_type,
                        COALESCE(me.comment, je.content) AS entry_content
@@ -119,21 +123,29 @@ class mhwp:
                     ON je.journal_entry_id = swa.journal_entry_id
                 WHERE swa.recipient_practitioner_id = ?
                   AND swa.status = 'open'
+                  AND (? IS NULL OR swa.patient_id = ?)
                 ORDER BY datetime(swa.created_at), swa.alert_id
                 """,
-                (self.practitioner_id,),
+                (self.practitioner_id, patient_id, patient_id),
             ).fetchall()
 
-            print("\nOpen suicide alerts")
+            if patient_id is None:
+                print("\nOpen suicide alerts")
+            else:
+                print("\nOpen suicide alerts for this patient")
             if not alerts:
-                print("There are no open suicide alerts assigned to you.")
+                if patient_id is None:
+                    print("There are no open suicide alerts assigned to you.")
+                else:
+                    print("There are no open suicide alerts for this patient.")
                 self.b_for_return()
                 return
 
             for number, alert in enumerate(alerts, start=1):
+                seen_marker = " (seen)" if alert["acknowledged_at"] else ""
                 print(
                     f"{number}. {alert['patient_name']} - "
-                    f"{alert['created_at']}"
+                    f"{alert['created_at']}{seen_marker}"
                 )
 
             choice = input(
@@ -148,6 +160,12 @@ class mhwp:
                 continue
 
             alert = alerts[int(choice) - 1]
+            with self.connection:
+                acknowledge_suicide_warning_alert(
+                    self.connection,
+                    alert["alert_id"],
+                    self.practitioner_id,
+                )
             print(
                 f"\nPatient: {alert['patient_name']}\n"
                 f"Entry type: {alert['entry_type']}\n"
@@ -234,10 +252,19 @@ class mhwp:
 
         while True:
             os.system('clear')
+            open_alert_count = self.get_open_suicide_alert_count(
+                patient["patient_id"]
+            )
 
             print("\n=================================")
             print(f"     Patient Name: {patient["patient_name"]}")
             print("=================================\n")
+
+            if open_alert_count:
+                print(
+                    f"URGENT: {open_alert_count} open suicide alert(s). "
+                    "Select 7 to review and resolve them.\n"
+                )
 
             print(
                 "1. Open patient's journal.\n"
@@ -246,10 +273,10 @@ class mhwp:
                 "4. Remove a condition. \n"
                 "5. Look at your notes. \n"
                 "6. Recommend a resource. \n"
-
+                "7. Suicide alerts. \n"
             )
 
-            choice = input("Choose an option (1-6), or [B] to return: \n").strip().lower()
+            choice = input("Choose an option (1-7), or [B] to return: \n").strip().lower()
 
             match choice:
 
@@ -312,10 +339,13 @@ class mhwp:
                         )
                     except Exception as e:
                         print(f"Error: {e}")
+                case "7":
+                    os.system('clear')
+                    self.suicide_alert_menu(patient["patient_id"])
                 case "b":
                     break
                 case _:
-                    print("please print a number between (1-6): \n")
+                    print("please print a number between 1-7: \n")
 
     def show_patient_moods(self, patient_id, patient_name):
         os.system('clear')
@@ -327,7 +357,7 @@ class mhwp:
                 ON pp.patient_id = me.patient_id
             WHERE pp.assigned_practitioner_id = ?
                 AND pp.patient_id = ?
-            ORDER BY datetime(me.created_at), me.mood_entry_id
+            ORDER BY datetime(me.created_at) DESC, me.mood_entry_id DESC
             """,
             (self.practitioner_id, patient_id)
         ).fetchall()
@@ -342,25 +372,17 @@ class mhwp:
         if not rows:
             print("\nThis patient has no mood entries yet.")
         else:
-
-            df = pd.DataFrame(
-                {
-                    "Mood": f"{row['score']}/6",
-                    "Entry": row['comment'],
-                    "Date" : row['created_at']
-                }
+            table_rows = [
+                (
+                    datetime.datetime.fromisoformat(row["created_at"]).strftime(
+                        "%d %b, %I:%M %p"
+                    ),
+                    f"{row['score']}/6",
+                    row["comment"] or "",
+                )
                 for row in rows
-            )
-            # convert dates --> then sorts by earliest to oldest
-            df["Date"] = pd.to_datetime(df["Date"])
-            df = df.sort_values("Date", ascending=False)
-
-            # format dates
-            df["Date"] = df["Date"].dt.strftime("%d %b, %I:%M %p")
-
-            lines = df.to_string(index=False).splitlines()
-            lines[0] = f"\033[1m{lines[0]}\033[0m"
-            print("\n".join(lines))
+            ]
+            display_table(("Date", "Mood", "Entry"), table_rows)
         self.b_for_return()
 
 
@@ -547,6 +569,19 @@ class mhwp:
         ).fetchone()
         return row is not None
 
+    def get_open_suicide_alert_count(self, patient_id=None):
+        """Count open alerts assigned to this MHWP, optionally for one patient."""
+        return self.connection.execute(
+            """
+            SELECT COUNT(*)
+            FROM suicide_warning_alerts
+            WHERE recipient_practitioner_id = ?
+              AND status = 'open'
+              AND (? IS NULL OR patient_id = ?)
+            """,
+            (self.practitioner_id, patient_id, patient_id),
+        ).fetchone()[0]
+
     def get_all_conditions(self):
         """The predefined list of conditions, A-Z."""
         return self.connection.execute(
@@ -576,6 +611,27 @@ class mhwp:
             LEFT JOIN users AS u ON u.user_id = pn.practitioner_id
             WHERE pn.patient_id = ?
             ORDER BY pn.created_at DESC, pn.note_id DESC
+            """,
+            (patient_id,),
+        ).fetchall()
+
+    def get_resolved_suicide_alerts(self, patient_id):
+        """Resolved alerts for a patient, including their source and resolution."""
+        return self.connection.execute(
+            """
+            SELECT swa.alert_id, swa.created_at, swa.resolved_at,
+                   swa.resolution_note,
+                   CASE WHEN swa.mood_entry_id IS NOT NULL
+                        THEN 'mood' ELSE 'journal' END AS entry_type,
+                   COALESCE(me.comment, je.content) AS entry_content
+            FROM suicide_warning_alerts AS swa
+            LEFT JOIN mood_entries AS me
+                ON me.mood_entry_id = swa.mood_entry_id
+            LEFT JOIN journal_entries AS je
+                ON je.journal_entry_id = swa.journal_entry_id
+            WHERE swa.patient_id = ?
+              AND swa.status = 'resolved'
+            ORDER BY datetime(swa.created_at) DESC, swa.alert_id DESC
             """,
             (patient_id,),
         ).fetchall()
@@ -747,15 +803,38 @@ class mhwp:
             print("This patient is not assigned to you.")
             return
 
-        print(f"\nNOTES: {patient_name} (newest first)\n")
+        print(f"\nNOTES: {patient_name} (newest at the bottom)\n")
         notes = self.get_patient_notes(patient_id)
-        if not notes:
-            print("No notes recorded yet.\n")
+        alerts = self.get_resolved_suicide_alerts(patient_id)
+        entries = []
         for note in notes:
             when = datetime.datetime.fromisoformat(note["created_at"])
             author = note["added_by"] or "A former MHWP"
-            print(f"[{when:%d %b %Y, %H:%M}] {author}")
-            print(note["content"])
+            entries.append((when, "note", note, author))
+
+        for alert in alerts:
+            sort_date = alert["resolved_at"] or alert["created_at"]
+            when = datetime.datetime.fromisoformat(sort_date)
+            entries.append((when, "alert", alert, None))
+
+        entries.sort(key=lambda entry: entry[0])
+
+        if not entries:
+            print("No notes recorded yet.\n")
+        for when, entry_type, item, author in entries:
+            displayed_date = (
+                "Resolution date unavailable"
+                if entry_type == "alert" and not item["resolved_at"]
+                else when.strftime("%d %b %Y, %H:%M")
+            )
+            print(f"\n[{displayed_date}]")
+            if entry_type == "note":
+                print(author)
+                print(item["content"])
+            else:
+                print(f"Resolved suicide alert ({item['entry_type']} entry)")
+                print(f"Entry: {item['entry_content'] or '(No entry text recorded)'}")
+                print(f"Resolution note: {item['resolution_note'] or '(None)'}")
             print("--------------------------------")
 
     def add_note_flow(self, patient_id, patient_name):
@@ -947,3 +1026,7 @@ class mhwp:
             search_columns=(0,),
             search_hint="journal content"
        )
+
+
+    def getemails(self):
+        return email_list(self.connection,self.practitioner_id)

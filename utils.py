@@ -1,6 +1,8 @@
 import math
 import os
 import re
+import shutil
+import textwrap
 from datetime import datetime
 
 MAX_DATE_OF_BIRTH_AGE_YEARS = 200
@@ -9,6 +11,81 @@ MAX_DATE_OF_BIRTH_AGE_YEARS = 200
 # Clear the terminal so each screen starts clean
 def clear_screen():
     os.system("cls" if os.name == "nt" else "clear")
+
+
+def display_table(headers, rows):
+    rows = [tuple(str(value) for value in row) for row in rows]
+    minimum_widths = [len(header) for header in headers]
+    preferred_widths = [
+        max(
+            len(header),
+            max((len(row[index]) for row in rows), default=0),
+        )
+        for index, header in enumerate(headers)
+    ]
+    border_width = 3 * len(headers) + 1
+    available_width = max(
+        sum(minimum_widths),
+        shutil.get_terminal_size((120, 24)).columns - border_width,
+    )
+    widths = minimum_widths[:]
+    while sum(widths) < available_width:
+        candidates = [
+            index
+            for index, width in enumerate(widths)
+            if width < preferred_widths[index]
+        ]
+        if not candidates:
+            break
+        index = max(
+            candidates,
+            key=lambda candidate: preferred_widths[candidate] - widths[candidate],
+        )
+        widths[index] += 1
+
+    def wrap_cell(value, width):
+        lines = []
+        for paragraph in value.splitlines() or [""]:
+            wrapped = textwrap.wrap(
+                paragraph,
+                width=width,
+                break_long_words=False,
+                break_on_hyphens=False,
+            )
+            for line in wrapped or [""]:
+                if len(line) > width:
+                    lines.extend(
+                        textwrap.wrap(
+                            line,
+                            width=width,
+                            break_long_words=True,
+                            break_on_hyphens=False,
+                        )
+                    )
+                else:
+                    lines.append(line)
+        return lines
+
+    def format_row(row):
+        wrapped_cells = [
+            wrap_cell(str(value), widths[index])
+            for index, value in enumerate(row)
+        ]
+        row_height = max(map(len, wrapped_cells))
+        for line_number in range(row_height):
+            cells = [
+                f" {wrapped[line_number] if line_number < len(wrapped) else '':<{widths[index]}} "
+                for index, wrapped in enumerate(wrapped_cells)
+            ]
+            print("|" + "|".join(cells) + "|")
+
+    border = "+" + "+".join("-" * (width + 2) for width in widths) + "+"
+    print(border)
+    format_row(headers)
+    print(border)
+    for row in rows:
+        format_row(row)
+    print(border)
 
 
 def is_valid_email(email: str) -> bool:
@@ -94,6 +171,7 @@ def show_paged_list(
             print(f"Showing {len(items)} of {len(all_items)} for '{search}'")
         print()
         print(column_titles)
+        print("-" * len(column_titles))
 
         for number, item in enumerate(page_items, start + 1):
             print(make_row_text(number, item))

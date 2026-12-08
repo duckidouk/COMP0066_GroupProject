@@ -1,28 +1,32 @@
 from datetime import datetime, timedelta
 
+from admin_db import (
+    count_alerts_created,
+    count_patients_with_mood_score,
+    count_users,
+    count_week_appointments,
+    get_active_mhwps,
+    get_active_patient_mood_entries,
+    get_resolved_alert_stats,
+    get_unallocated_patients,
+    get_weekly_bookings_by_mhwp,
+    timestamp,
+)
+from admin_menu import GENDERS, choose_number
 from utils import clear_screen
 
 ROLE = {"admin": "Admin", "practitioner": "MHWP", "patient": "Patient"}
-GENDER_LABEL = {
-    "female": "Female",
-    "male": "Male",
-    "non_binary": "Non-binary",
-    "prefer_not_to_say": "Prefer not to say",
-}
-GENDER_ORDER = ["Female", "Male", "Non-binary", "Prefer not to say"]
+GENDER_LABEL = dict(GENDERS)
+GENDER_ORDER = [label for key, label in GENDERS]
 BAND_ORDER = ["18-24", "25-34", "35-49", "50+"]
-MIN_GROUP = 3  # a group with fewer patients than this is hidden
-TREND_STEP = 0.3  # a change smaller than this in mood points shows "Stable"
+MIN_GROUP = 3  
+TREND_STEP = 0.3  
 WIDTH = 63
-SLOTS_PER_MHWP = 5 * 8  # 5 days a week, 8 slots a day
+SLOTS_PER_MHWP = 5 * 8  
 
 
 def now():
     return datetime.now()
-
-
-def ts(d):
-    return d.strftime("%Y-%m-%dT%H:%M:%S")
 
 
 def week_bounds():
@@ -33,7 +37,7 @@ def week_bounds():
 
 def week_label(week_start, next_week):
     week_end = next_week - timedelta(days=1)
-    return f"{week_start:%a %d %b} – {week_end:%a %d %b %Y}"
+    return f"{week_start:%a %d %b} to {week_end:%a %d %b %Y}"
 
 
 def heading(text):
@@ -59,126 +63,90 @@ def ask(prompt):
     return input(prompt).strip()
 
 
-def ask_choice(prompt, hi):
-    while True:
-        answer = ask(prompt)
-        if answer.lower() == "b":
-            return 0
-        if answer.isdecimal() and 1 <= int(answer) <= hi:
-            return int(answer)
-        print(f"  Please type a number from 1 to {hi}, or press [B] to go back.")
-
-
 def wait_for_back(prompt="Enter a key: "):
     while ask(prompt).lower() != "b":
         print("Please press [B] to go back.")
 
 
 def line(label, value):
-    # one "label   value" row; values start in the same column
-    return f"  {label:<30}{value}"
+    return f"  {label:<36}{value}"
 
 
 # ----------------------------------------------------------------------
 # Menu
 # ----------------------------------------------------------------------
-def screen_reports(conn):
+def screen_reports(connection):
     while True:
         heading("VIEW REPORTS")
         print("  1. Clinic overview         Accounts, allocation, bookings & alerts")
         print("  2. MHWP workload           Patients & weekly bookings per MHWP")
         print("  3. Mood by gender & age    14-day comparison by group")
         print("\n  [B] Back to Admin menu\n")
-        choice = ask_choice("Select a report [1-3], or Press [B]: ", 3)
+
+        choice = choose_number(
+            "Select a report [1-3], or Press [B]: ", 3, show_back_line=False
+        )
+
         if choice == 0:
             clear_screen()
             return
-        [None, clinic_overview, mhwp_workload, mood_groups][choice](conn)
+
+        elif choice == 1:
+            clinic_overview(connection)
+
+        elif choice == 2:
+            mhwp_workload(connection)
+
+        elif choice == 3:
+            mood_groups(connection)
 
 
 # ----------------------------------------------------------------------
-# Shared queries
+# Report calculations
 # ----------------------------------------------------------------------
-def count_users(conn, role, status):
-    return conn.execute(
-        "SELECT COUNT(*) FROM users WHERE role=? AND account_status=?",
-        (role, status),
-    ).fetchone()[0]  # [0] takes the first column
+def mood_drop_count(connection, drop=2):
+    current = now()
+    rows = get_active_patient_mood_entries(connection, current - timedelta(days=7), current)
 
-
-def workloads(conn):
-    # One row per ACTIVE MHWP: name and the number of active patients assigned to them
-    return conn.execute(
-        """SELECT u.user_id AS mhwp_id, u.name,
-             (SELECT COUNT(*) FROM patient_profiles pp
-              JOIN users pu ON pu.user_id = pp.patient_id
-              WHERE pp.assigned_practitioner_id = u.user_id
-                AND pu.account_status='active') AS patients
-           FROM users u
-           WHERE u.role='practitioner' AND u.account_status='active'"""
-    ).fetchall()
-
-
-def count_unallocated_patients(conn):
-    return conn.execute("""
-        SELECT COUNT(*) FROM users u
-        JOIN patient_profiles pp ON pp.patient_id = u.user_id
-        WHERE u.account_status='active' AND pp.assigned_practitioner_id IS NULL""").fetchone()[0]
-
-
-def count_week_appointments(conn, status, week_start, next_week):
-    return conn.execute(
-        """SELECT COUNT(*) FROM appointments a
-           JOIN users m ON m.user_id = a.practitioner_id
-           WHERE m.account_status='active' AND a.status=?
-             AND a.scheduled_time >= ? AND a.scheduled_time < ?""",
-        (status, ts(week_start), ts(next_week)),
-    ).fetchone()[0]
-
-
-def alert_count(conn):
-    return conn.execute(
-        """SELECT COUNT(DISTINCT m.patient_id)
-           FROM mood_entries m
-           JOIN users u ON u.user_id = m.patient_id
-           WHERE u.role = 'patient' AND u.account_status = 'active'
-             AND m.score = 6
-             AND m.created_at > ? AND m.created_at <= ?""",
-        (ts(now() - timedelta(days=7)), ts(now())),
-    ).fetchone()[0]
+    dropped = set()
+    for i in range(1, len(rows)):
+        same_patient = rows[i]["patient_id"] == rows[i - 1]["patient_id"]
+        if same_patient and rows[i]["score"] - rows[i - 1]["score"] >= drop:
+            dropped.add(rows[i]["patient_id"])
+    return len(dropped)
 
 
 # ----------------------------------------------------------------------
 # [1] Clinic overview
 # ----------------------------------------------------------------------
-def print_role_counts(conn):
+def print_role_counts(connection):
     header = f"{'Role':<11}{'Active':>6}{'Disabled':>11}"
     print("  " + header)
     print("  " + "-" * len(header))
     for role in ("admin", "practitioner", "patient"):
-        active = count_users(conn, role, "active")
-        disabled = count_users(conn, role, "disabled")
+        active = count_users(connection, role, "active")
+        disabled = count_users(connection, role, "disabled")
         print(f"  {ROLE[role]:<11}{fmt(active):>6}{fmt(disabled):>11}")
 
 
-def clinic_overview(conn):
+def clinic_overview(connection):
     week_start, next_week = week_bounds()
-    confirmed = count_week_appointments(conn, "confirmed", week_start, next_week)
-    requested = count_week_appointments(conn, "requested", week_start, next_week)
-    mhwps = workloads(conn)
+    confirmed = count_week_appointments(connection, "confirmed", week_start, next_week)
+    requested = count_week_appointments(connection, "requested", week_start, next_week)
+    mhwps = get_active_mhwps(connection)
     capacity = len(mhwps) * SLOTS_PER_MHWP
 
     heading(f"CLINIC OVERVIEW  |  Week: {week_label(week_start, next_week)}")
 
     print("\n" + bold("USER ACCOUNTS"))
-    print_role_counts(conn)
+    print_role_counts(connection)
 
     section("PATIENT ALLOCATION")
-    print(line("Patients without an MHWP:", count_unallocated_patients(conn)))
+    print(line("Patients without an MHWP:", len(get_unallocated_patients(connection))))
     if not mhwps:
         print(line("Patients per MHWP:", "no active MHWPs"))
     else:
-        counts = [m["patients"] for m in mhwps]
+        counts = [m["patient_count"] for m in mhwps]
         avg = sum(counts) / len(counts)
         print(line("Patients per MHWP:", f"{min(counts)} to {max(counts)} (avg {avg:.1f})"))
 
@@ -190,9 +158,23 @@ def clinic_overview(conn):
     else:
         print(line("Slots filled:", f"{confirmed / capacity:.1%} ({confirmed:,} of {capacity:,})"))
 
-    section("RISK ALERTS (LAST 7 DAYS)")
-    print(line("Patients logging score 6:", alert_count(conn)))
-    print("  Note: Alert names are sent to MHWPs only.")
+    section("MOOD SCORES (LAST 7 DAYS)")
+    current = now()
+    week_ago = current - timedelta(days=7)
+    print(line("Patients logging score 6:",
+               count_patients_with_mood_score(connection, 6, week_ago, current)))
+    print(line("Patients with a mood drop of 2+:", mood_drop_count(connection)))
+
+    section("RISK ALERTS")
+    resolved = get_resolved_alert_stats(connection, week_ago, current)
+    average = "no resolved alerts"
+    if resolved["average_hours"] is not None:
+        average = f"{resolved['average_hours']:.1f} hours"
+
+    print(line("Created in the last 7 days:",
+               count_alerts_created(connection, week_ago, current)))
+    print(line("Resolved in the last 7 days:", resolved["total"]))
+    print(line("Average resolve time:", average))
 
     print()
     wait_for_back(" Press [B] to go back to VIEW REPORTS: ")
@@ -201,32 +183,34 @@ def clinic_overview(conn):
 # ----------------------------------------------------------------------
 # [2] MHWP workload
 # ----------------------------------------------------------------------
-def mhwp_workload(conn):
-    week_start, next_week = week_bounds()
-    start, end = ts(week_start), ts(next_week)
+def workload_sort_key(row):
+    total_bookings = row["confirmed"] + row["requested"]
+    return (-total_bookings, -row["patients"], row["name"])
 
-    rows = conn.execute(
-        """SELECT a.practitioner_id AS mhwp_id,
-                  SUM(a.status='confirmed') AS confirmed,
-                  SUM(a.status='requested') AS requested
-           FROM appointments a
-           WHERE a.scheduled_time >= ? AND a.scheduled_time < ?
-           GROUP BY a.practitioner_id""",
-        (start, end),
-    ).fetchall()
+
+def mhwp_workload(connection):
+    week_start, next_week = week_bounds()
+
+    rows = get_weekly_bookings_by_mhwp(connection, week_start, next_week)
     bookings = {r["mhwp_id"]: (r["confirmed"] or 0, r["requested"] or 0) for r in rows}
 
     table = []
-    for m in workloads(conn):
-        confirmed, requested = bookings.get(m["mhwp_id"], (0, 0))
-        table.append((m["name"], m["patients"], confirmed, requested))
-    # most weekly bookings first, then biggest workload, then name
-    table.sort(key=lambda r: (-(r[2] + r[3]), -r[1], r[0]))
+    for mhwp in get_active_mhwps(connection):
+        confirmed, requested = bookings.get(mhwp["user_id"], (0, 0))
+        table.append({
+            "name": mhwp["name"],
+            "patients": mhwp["patient_count"],
+            "confirmed": confirmed,
+            "requested": requested,
+        })
+
+    table.sort(key=workload_sort_key)
 
     heading(f"MHWP WORKLOAD  |  Week: {week_label(week_start, next_week)}")
     print("  Scope:   Active MHWPs (sorted by weekly bookings, then workload)")
-    print(f"  Totals:  {sum(r[1] for r in table)} assigned patients, "
-          f"{sum(r[2] for r in table)} confirmed, {sum(r[3] for r in table)} requested\n")
+    print(f"  Totals:  {sum(r['patients'] for r in table)} assigned patients, "
+          f"{sum(r['confirmed'] for r in table)} confirmed, "
+          f"{sum(r['requested'] for r in table)} requested\n")
 
     if not table:
         print("  No active MHWPs found.")
@@ -234,8 +218,9 @@ def mhwp_workload(conn):
         header = f"{'MHWP':<21}{'Patients':>8}{'Confirmed':>11}{'Requested':>11}"
         print("  " + header)
         print("  " + "-" * len(header))
-        for name, patients, confirmed, requested in table:
-            print(f"  {name:<21}{fmt(patients):>8}{fmt(confirmed):>11}{fmt(requested):>11}")
+        for r in table:
+            print(f"  {r['name']:<21}{fmt(r['patients']):>8}"
+                  f"{fmt(r['confirmed']):>11}{fmt(r['requested']):>11}")
 
     print()
     wait_for_back(" Press [B] to go back to VIEW REPORTS: ")
@@ -249,7 +234,7 @@ def age_at(dob):
     today = now()
     age = today.year - born.year
     if (today.month, today.day) < (born.month, born.day):
-        age -= 1  # the birthday has not happened yet this year
+        age -= 1 
     return age
 
 
@@ -268,32 +253,32 @@ def age_band(dob):
     return "50+"
 
 
-def mood_patients(conn):
-    # Active patients with a mood entry in the last 28 days.
-    # Each patient keeps the scores of the previous 14 days and the last 14 days.
-    middle = ts(now() - timedelta(days=14))
-    rows = conn.execute(
-        """SELECT m.patient_id, m.score, m.created_at, u.gender, u.date_of_birth AS dob
-           FROM mood_entries m JOIN users u ON u.user_id = m.patient_id
-           WHERE u.role='patient' AND u.account_status='active'
-             AND m.created_at > ? AND m.created_at <= ?""",
-        (ts(now() - timedelta(days=28)), ts(now())),
-    ).fetchall()
+def mood_patients(connection):
+    current = now()
+    middle = timestamp(current - timedelta(days=14))
+    rows = get_active_patient_mood_entries(connection, current - timedelta(days=28), current)
 
     patients = {}
-    for r in rows:
-        p = patients.setdefault(r["patient_id"], {
-            "gender": GENDER_LABEL.get(r["gender"], "Not given"),
-            "band": age_band(r["dob"]),
-            "prev": [],
-            "last": [],
-        })
-        p["last" if r["created_at"] > middle else "prev"].append(r["score"])
+    for row in rows:
+        patient_id = row["patient_id"]
+
+        if patient_id not in patients:
+            patients[patient_id] = {
+                "gender": GENDER_LABEL.get(row["gender"], "Not given"),
+                "band": age_band(row["date_of_birth"]),
+                "prev": [],
+                "last": [],
+            }
+
+        if row["created_at"] > middle:
+            patients[patient_id]["last"].append(row["score"])
+        else:
+            patients[patient_id]["prev"].append(row["score"])
+
     return patients, len(rows)
 
 
 def period_average(members, period):
-    # Average of the patient averages. None when too few patients wrote an entry.
     averages = [sum(m[period]) / len(m[period]) for m in members if m[period]]
     if len(averages) < MIN_GROUP:
         return None
@@ -312,9 +297,14 @@ def trend_word(prev, last):
 
 def group_table(patients, col, order):
     groups = {}
-    for p in patients.values():
-        groups.setdefault(p[col], []).append(p)
-    # the usual groups first, then any extra group (for example "Not given")
+    for patient in patients.values():
+        key = patient[col]
+
+        if key not in groups:
+            groups[key] = []
+
+        groups[key].append(patient)
+
     names = order + sorted(k for k in groups if k not in order)
 
     header = f"{'Group':<22}{'Patients':>8}{'Prev 14d':>10}{'Last 14d':>10}  Trend"
@@ -333,8 +323,8 @@ def group_table(patients, col, order):
         print(f"  {name:<22}{len(members):>8}{prev_text:>10}{last_text:>10}  {trend_word(prev, last)}")
 
 
-def mood_groups(conn):
-    patients, entries = mood_patients(conn)
+def mood_groups(connection):
+    patients, entries = mood_patients(connection)
     heading("MOOD BY GENDER & AGE  |  14-DAY COMPARISON")
     print("  Period:  Last 14 days vs previous 14 days")
     print("  Scale:   1 (best) to 6 (worst)")
