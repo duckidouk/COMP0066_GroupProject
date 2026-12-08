@@ -158,7 +158,7 @@ def patient_menu(connection,patient_id) -> None:
             "3. Urgent support numbers\n"
             "4. Appointments\n"
             "5. Meditation and relaxation resources\n"
-            "6. View Notifications\n"
+            "6. Email Notifications\n"
             "7. Log out\n"
         )
         choice = input("Choose an option (1-7): ").strip()

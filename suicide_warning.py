@@ -1,8 +1,5 @@
-import re
 import sqlite3
 from datetime import datetime
-
-from sending_emails import update_email_table
 
 SUICIDE_WARNING_KEYWORDS = (
     "suicide",
@@ -54,15 +51,9 @@ SUICIDE_WARNING_KEYWORDS = (
 )
 
 
-
-SUICIDE_WARNING_PATTERN = re.compile(
-    "|".join(r"\b" + re.escape(keyword) for keyword in SUICIDE_WARNING_KEYWORDS)
-)
-
-
 def contains_suicide_warning_language(text: str) -> bool:
     normalized_text = text.casefold().replace("’", "'")
-    return SUICIDE_WARNING_PATTERN.search(normalized_text) is not None
+    return any(keyword in normalized_text for keyword in SUICIDE_WARNING_KEYWORDS)
 
 
 def create_practitioner_alert_email_notification(
@@ -116,49 +107,6 @@ def create_practitioner_alert_email_notification(
     )
 
 
-
-def create_moved_alerts_email_notification(
-    connection: sqlite3.Connection,
-    patient_id: int,
-    practitioner_id: int,
-    alert_count: int,
-) -> None:
-    patient = connection.execute(
-        "SELECT name FROM users WHERE user_id = ?",
-        (patient_id,),
-    ).fetchone()
-
-    practitioner = connection.execute(
-        "SELECT email FROM users WHERE user_id = ?",
-        (practitioner_id,),
-    ).fetchone()
-
-    if alert_count == 1:
-        alert_text = "1 open risk alert"
-    else:
-        alert_text = f"{alert_count} risk alerts"
-
-    connection.execute(
-        """
-        INSERT INTO emails (
-            to_user_id, to_address, subject, body, sent_at
-        )
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            practitioner_id,
-            practitioner[0],
-            f"Risk alerts for {patient[0]}",
-            (
-                f"{alert_text} for {patient[0]} were passed to you. "
-                "Review them in the Suicide Alerts "
-                "section of TherapyLink."
-            ),
-            datetime.now().isoformat(timespec="seconds"),
-        ),
-    )
-
-
 def route_open_alerts_to_practitioner(
     connection: sqlite3.Connection,
     patient_id: int,
@@ -177,21 +125,17 @@ def route_open_alerts_to_practitioner(
         """
         UPDATE suicide_warning_alerts
         SET recipient_type = 'practitioner',
-            recipient_practitioner_id = ?,
-            acknowledged_at = NULL,
-            acknowledged_by = NULL,
-            admin_notified_at = NULL
+            recipient_practitioner_id = ?
         WHERE patient_id = ? AND status = 'open'
         """,
         (practitioner_id, patient_id),
     )
 
-    if alerts:
-        create_moved_alerts_email_notification(
+    for alert in alerts:
+        create_practitioner_alert_email_notification(
             connection,
-            patient_id,
+            alert[0],
             practitioner_id,
-            len(alerts),
         )
 
 
@@ -203,9 +147,7 @@ def route_open_alerts_to_admin_queue(
         """
         UPDATE suicide_warning_alerts
         SET recipient_type = 'admin_queue',
-            recipient_practitioner_id = NULL,
-            acknowledged_at = NULL,
-            acknowledged_by = NULL
+            recipient_practitioner_id = NULL
         WHERE patient_id = ? AND status = 'open'
         """,
         (patient_id,),
@@ -225,46 +167,12 @@ def resolve_suicide_warning_alert(
     cursor = connection.execute(
         """
         UPDATE suicide_warning_alerts
-        SET status = 'resolved',
-            resolution_note = ?,
-            resolved_at = ?,
-            resolved_by = ?
+        SET status = 'resolved', resolution_note = ?
         WHERE alert_id = ?
           AND recipient_practitioner_id = ?
           AND status = 'open'
         """,
-        (
-            note,
-            datetime.now().isoformat(timespec="seconds"),
-            practitioner_id,
-            alert_id,
-            practitioner_id,
-        ),
-    )
-    return cursor.rowcount == 1
-
-
-def acknowledge_suicide_warning_alert(
-    connection: sqlite3.Connection,
-    alert_id: int,
-    practitioner_id: int,
-) -> bool:
-    cursor = connection.execute(
-        """
-        UPDATE suicide_warning_alerts
-        SET acknowledged_at = ?,
-            acknowledged_by = ?
-        WHERE alert_id = ?
-          AND recipient_practitioner_id = ?
-          AND status = 'open'
-          AND acknowledged_at IS NULL
-        """,
-        (
-            datetime.now().isoformat(timespec="seconds"),
-            practitioner_id,
-            alert_id,
-            practitioner_id,
-        ),
+        (note, alert_id, practitioner_id),
     )
     return cursor.rowcount == 1
 
@@ -316,56 +224,3 @@ def create_suicide_warning_alert(
         create_practitioner_alert_email_notification(
             connection, alert_id, practitioner_id
         )
-
-
-def send_admin_alert_emails(connection: sqlite3.Connection) -> None:
-    admins = connection.execute(
-        """
-        SELECT user_id
-        FROM users
-        WHERE role = 'admin' AND account_status = 'active'
-        """
-    ).fetchall()
-    if not admins:
-        return
-
-    alerts = connection.execute(
-        """
-        SELECT swa.alert_id, u.name AS patient_name, swa.created_at,
-               CASE WHEN swa.mood_entry_id IS NOT NULL
-                    THEN 'mood' ELSE 'journal' END AS entry_type
-        FROM suicide_warning_alerts AS swa
-        JOIN users AS u ON u.user_id = swa.patient_id
-        WHERE swa.recipient_type = 'admin_queue'
-          AND swa.status = 'open'
-          AND swa.admin_notified_at IS NULL
-        ORDER BY swa.created_at, swa.alert_id
-        """
-    ).fetchall()
-
-    for alert in alerts:
-        with connection:
-            connection.execute(
-                """
-                UPDATE suicide_warning_alerts
-                SET admin_notified_at = ?
-                WHERE alert_id = ?
-                """,
-                (datetime.now().isoformat(timespec="seconds"), alert["alert_id"]),
-            )
-
-        created = alert["created_at"][:16].replace("T", " ")
-        body = (
-            f"Risk alert #{alert['alert_id']} for {alert['patient_name']} has "
-            f"no MHWP. It was recorded from a {alert['entry_type']} entry on "
-            f"{created}. Allocate the patient to an MHWP in the Risk Alerts "
-            "section of TherapyLink."
-        )
-        for admin in admins:
-            update_email_table(
-                connection,
-                admin["user_id"],
-                "Unallocated risk alert needs an MHWP",
-                body,
-                show_warning=False,
-            )

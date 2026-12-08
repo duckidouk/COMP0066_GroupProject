@@ -11,7 +11,7 @@ from email.message import EmailMessage
 
 
 #CONFIG TO SET UP THE EMAIL DELIVERY
-TEST_TO_ADDRESS = "fanyulintw@gmail.com" #---> This will need to be changed if you want to test it locally to your own personal email
+TEST_TO_ADDRESS = "salonipatni1206@gmail.com" #---> This will need to be changed if you want to test it locally to your own personal email
 FROM_ADDRESS = "therapylink0066@gmail.com" 
 SMTP_HOST = "smtp.gmail.com"
 SMTP_PORT = 587
@@ -44,9 +44,7 @@ def send_real_email(to_address, subject, body):
         return False
 
 
-def update_email_table(connection, to_user_id, subject, body, show_warning=True):
-    #Returns True if the real email was sent out, False if it was only saved in the app.
-    #With show_warning=False the caller shows the result on its own screen.
+def update_email_table(connection, to_user_id, subject, body):
     row = connection.execute(
         "SELECT name,email FROM users WHERE user_id = ?", (to_user_id,)
     ).fetchone()
@@ -64,10 +62,8 @@ def update_email_table(connection, to_user_id, subject, body, show_warning=True)
     full_body = f"Dear {name},\n\n{body}\n\nSincerely,\nTherapyLink"
 
     #the row above is the patient's notification inside the app; below sends out the real email 
-    sent = send_real_email(address, subject, full_body)
-    if not sent and show_warning:
+    if not send_real_email(address, subject, full_body):
         print("(The email could not be sent out, but it is saved under the notifications.)")
-    return sent
 
 
 def send_out_email(connection, appointment_id, kind):

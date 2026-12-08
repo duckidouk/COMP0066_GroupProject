@@ -896,47 +896,7 @@ SAMPLE_JOURNAL_ENTRIES = [
     ("patient1", "I've been having thoughts of suicide and would like help staying safe."),
     ("patient61", "I don't want to live, and I need help to stay safe."),
     ("patient62", "I have been thinking about self-harm and would like support."),
-    ("patient10", "I feel like a burden and I keep thinking everyone is better off without me."),
-    ("patient20", "Tonight I wanted to hurt myself and I did not know who to tell."),
-    ("patient63", "I can't go on like this and I am scared of what I might do."),
-    ("patient64", "I keep thinking about suicide and I do not have anyone to talk to."),
-    ("patient3", "I wanted to hurt myself last night, and I called my sister afterwards."),
-    ("patient4", "I kept thinking I want to disappear, but I spoke to my MHWP about it."),
 ]
-
-# Age in hours of each risk alert, keyed by the journal entry that triggers it.
-# Patients with an MHWP (patient1, patient10, patient20) have open alerts older
-# than the 24 hour limit, so they show as overdue. Patients without an MHWP
-# (patient61 to patient64) have their alerts in the admin queue, so they show as
-# unallocated. patient3 and patient4 have an MHWP and their alerts are resolved.
-SAMPLE_ALERT_AGE_HOURS = {
-    "I've been having thoughts of suicide and would like help staying safe.": 30,       # patient1, overdue
-    "I don't want to live, and I need help to stay safe.": 52,                          # patient61, unallocated
-    "I feel like a burden and I keep thinking everyone is better off without me.": 77,  # patient10, overdue
-    "Tonight I wanted to hurt myself and I did not know who to tell.": 125,             # patient20, overdue
-    "I have been thinking about self-harm and would like support.": 2,                  # patient62, unallocated
-    "I can't go on like this and I am scared of what I might do.": 9,                   # patient63, unallocated
-    "I keep thinking about suicide and I do not have anyone to talk to.": 30,           # patient64, unallocated
-    "I wanted to hurt myself last night, and I called my sister afterwards.": 50,       # patient3, resolved
-    "I kept thinking I want to disappear, but I spoke to my MHWP about it.": 100,       # patient4, resolved
-}
-
-# Resolved alerts: hours from creation to resolution, and the resolution note.
-# The MHWP opened each one an hour after it was created.
-SAMPLE_ALERT_RESOLVED = {
-    "I wanted to hurt myself last night, and I called my sister afterwards.": (
-        5, "Called the patient the same day. Safety plan reviewed together."
-    ),
-    "I kept thinking I want to disappear, but I spoke to my MHWP about it.": (
-        9, "Spoke to the patient at the next session. No immediate risk."
-    ),
-}
-
-# Hours ago that the assigned MHWP first opened the alert. Alerts not listed here
-# have no first view, so the admin screen shows them as not seen.
-SAMPLE_ALERT_SEEN_HOURS_AGO = {
-    "I've been having thoughts of suicide and would like help staying safe.": 20,   # patient1
-}
 
 # Fictional journal history for every sample patient. Thirty entries each also
 # provide three pages of results with the journal list's default page size.
@@ -1233,80 +1193,6 @@ def seed_sample_data():
                         connection,
                         patient_id,
                         journal_entry_id=journal_entry_id,
-                    )
-
-                if content in SAMPLE_ALERT_AGE_HOURS:
-                    aged_at = (
-                        datetime.now() - timedelta(hours=SAMPLE_ALERT_AGE_HOURS[content])
-                    ).isoformat(timespec="seconds")
-                    connection.execute(
-                        "UPDATE journal_entries SET created_at = ? WHERE journal_entry_id = ?",
-                        (aged_at, journal_entry_id),
-                    )
-                    connection.execute(
-                        """
-                        UPDATE suicide_warning_alerts SET created_at = ?
-                        WHERE journal_entry_id = ? AND status = 'open'
-                        """,
-                        (aged_at, journal_entry_id),
-                    )
-
-                if content in SAMPLE_ALERT_RESOLVED:
-                    hours_to_resolve, note = SAMPLE_ALERT_RESOLVED[content]
-                    created_time = datetime.fromisoformat(aged_at)
-                    connection.execute(
-                        """
-                        UPDATE suicide_warning_alerts
-                        SET status = 'resolved',
-                            resolution_note = ?,
-                            resolved_at = ?,
-                            resolved_by = recipient_practitioner_id,
-                            acknowledged_at = ?,
-                            acknowledged_by = recipient_practitioner_id
-                        WHERE journal_entry_id = ?
-                          AND status = 'open'
-                          AND recipient_practitioner_id IS NOT NULL
-                        """,
-                        (
-                            note,
-                            (created_time + timedelta(hours=hours_to_resolve)).isoformat(
-                                timespec="seconds"
-                            ),
-                            (created_time + timedelta(hours=1)).isoformat(
-                                timespec="seconds"
-                            ),
-                            journal_entry_id,
-                        ),
-                    )
-
-                # Seeded queue alerts count as already announced to the admins,
-                # so the first admin action does not send a burst of emails.
-                connection.execute(
-                    """
-                    UPDATE suicide_warning_alerts
-                    SET admin_notified_at = created_at
-                    WHERE journal_entry_id = ?
-                      AND recipient_type = 'admin_queue'
-                      AND admin_notified_at IS NULL
-                    """,
-                    (journal_entry_id,),
-                )
-
-                if content in SAMPLE_ALERT_SEEN_HOURS_AGO:
-                    seen_at = (
-                        datetime.now()
-                        - timedelta(hours=SAMPLE_ALERT_SEEN_HOURS_AGO[content])
-                    ).isoformat(timespec="seconds")
-                    connection.execute(
-                        """
-                        UPDATE suicide_warning_alerts
-                        SET acknowledged_at = ?,
-                            acknowledged_by = recipient_practitioner_id
-                        WHERE journal_entry_id = ?
-                          AND status = 'open'
-                          AND recipient_practitioner_id IS NOT NULL
-                        """,
-                        (seen_at, journal_entry_id),
                     )
 
         for username, practitioner, content in SAMPLE_PATIENT_NOTES:

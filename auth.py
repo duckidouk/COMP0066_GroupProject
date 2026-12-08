@@ -7,24 +7,6 @@ from utils import is_valid_date_of_birth, is_valid_email, is_valid_name
 PRACTITIONER_REGISTRATION_PASSCODE = "BEST_DOCTOR"
 
 
-class Back_to_main(Exception):
-    pass
-
-
-def ask(prompt):
-    answer = input(prompt).strip()
-    if answer.lower() == "b":
-        raise Back_to_main
-    return answer
-
-
-def ask_hide_password(prompt):
-    answer = getpass.getpass(prompt)
-    if answer.lower() == "b":
-        raise Back_to_main
-    return answer
-
-
 def username_exists(connection, username):
     return connection.execute(
         "SELECT 1 FROM users WHERE username = ? LIMIT 1;",
@@ -43,12 +25,12 @@ def login(connection):
     print("================================\n"
       "             LOGIN\n"
       "================================")
-    print("Enter [B] to return to the main menu.\n")
+    print("Enter 'q' to return to the main menu.\n")
 
     while True:
         username = input("Username: ").strip()
 
-        if username.lower() == "b":
+        if username.lower() == "q":
             return None
         if not username:
             print("Username cannot be empty.")
@@ -69,8 +51,6 @@ def login(connection):
             continue
 
         password = getpass.getpass("Password: ")
-        if password.lower() == "b":
-            return None
         if password != user["password"]:
             print("Incorrect password.")
             continue
@@ -79,21 +59,12 @@ def login(connection):
 
 
 def register(connection):
-    try:
-        return run_register(connection)
-    except Back_to_main:
-        print("\nBack to the main menu.\n")
-        return None
-
-
-def run_register(connection):
     print("\n================================\n"
       "           REGISTER\n"
       "================================")
-    print("Enter [B] at any prompt to go back to the main menu.")
 
     while True:
-        username = ask("\nUsername: ")
+        username = input("\nUsername: ").strip()
         if sum(character.isalpha() for character in username) < 3:
             print("\nUsername must contain at least 3 letters.")
         elif username_exists(connection, username):
@@ -101,10 +72,10 @@ def run_register(connection):
         else:
             break
 
-    password = ask_hide_password("\nPassword: ")
+    password = getpass.getpass("\nPassword: ")
 
     while True:
-        name = ask("\nName: ")
+        name = input("\nName: ").strip()
         if is_valid_name(name):
             break
         print("\nPlease enter a valid name.")
@@ -121,14 +92,14 @@ def run_register(connection):
         "4": "prefer_not_to_say",
     }
     while True:
-        gender_choice = ask("\nGender (1-4): ")
+        gender_choice = input("\nGender (1-4): ").strip()
         if gender_choice in genders:
             gender = genders[gender_choice]
             break
         print("\nPlease choose 1, 2, 3, or 4.")
 
     while True:
-        date_of_birth = ask("\nDate of birth (YYYY-MM-DD): ")
+        date_of_birth = input("\nDate of birth (YYYY-MM-DD): ").strip()
         if is_valid_date_of_birth(date_of_birth):
             break
         print(
@@ -137,7 +108,7 @@ def run_register(connection):
         )
 
     while True:
-        email = ask("\nEmail: ")
+        email = input("\nEmail: ").strip()
         if not is_valid_email(email):
             print("\nPlease enter a valid email address.")
         elif email_exists(connection, email):
@@ -150,11 +121,11 @@ def run_register(connection):
           "2. Practitioner")
     roles = {"1": "patient", "2": "practitioner"}
     while True:
-        role_choice = ask("\nRole (1-2): ")
+        role_choice = input("\nRole (1-2): ")
         if role_choice in roles:
             role = roles[role_choice]
             if role == "practitioner":
-                passcode = ask_hide_password("\nPractitioner registration passcode: ")
+                passcode = getpass.getpass("\nPractitioner registration passcode: ")
                 if passcode != PRACTITIONER_REGISTRATION_PASSCODE:
                     print("\nIncorrect practitioner passcode. Please choose a role again.")
                     continue
@@ -164,9 +135,9 @@ def run_register(connection):
     emergency_contact_email = None
     if role == "patient":
         while True:
-            emergency_contact_email = ask(
+            emergency_contact_email = input(
                 "\nEmergency contact email (leave blank to skip): "
-            )
+            ).strip()
             if not emergency_contact_email or is_valid_email(emergency_contact_email):
                 break
             print("\nPlease enter a valid email address or leave it blank.")

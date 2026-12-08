@@ -3,5 +3,3 @@ therapy_link.db-journal
 therapy_link.db-shm
 therapy_link.db-wal
 __pycache__/
-test_admin_db_transaction.py
-mhwp_menu_OLD.py
