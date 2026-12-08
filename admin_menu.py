@@ -7,21 +7,21 @@ from admin_db import (
     disable_user,
     email_used_by_other_user,
     enable_user,
+    error_text,
     get_active_mhwps,
     get_disable_impact,
     get_future_bookings_with_mhwp,
-    get_mhwp_patient_counts,
-    get_mhwp_weekly_bookings,
-    get_patient_allocations,
+    get_mhwp_patients,
+    get_open_alerts,
+    get_open_alerts_for_patient,
     get_patients_for_allocation_menu,
     get_user_details,
-    get_user_statuses,
     get_users_for_edit,
-    get_weekly_booking_totals,
+    record_admin_alert_handling,
     update_user_detail,
 )
-from admin_reports import screen_reports
-from sending_emails import update_email_table
+from sending_emails import send_real_email, update_email_table
+from suicide_warning import send_admin_alert_emails
 from utils import (
     clear_screen,
     is_valid_date_of_birth,
@@ -30,10 +30,19 @@ from utils import (
     show_paged_list,
 )
 
-# Check that the Admin selects a valid menu number
 
-def choose_number(prompt, maximum, back_to="the previous screen"):
-    print(f"\nPress [B] to go back to {back_to}")
+def email_admins_about_queued_alerts(connection):
+    try:
+        send_admin_alert_emails(connection)
+    except sqlite3.Error:
+        pass
+
+
+def choose_number(
+    prompt, maximum, back_to="the previous screen", show_back_line=True
+):
+    if show_back_line:
+        print(f"\nPress [B] to go back to {back_to}")
 
     while True:
         choice = input(prompt).strip()
@@ -44,9 +53,8 @@ def choose_number(prompt, maximum, back_to="the previous screen"):
         if choice.isdigit() and 1 <= int(choice) <= maximum:
             return int(choice)
 
-        print(f"Please enter a number [1 - {maximum}], or B.")
+        print(f"Please enter a number [1 - {maximum}], or [B].")
 
-# Ask the Admin to confirm an action
 
 def confirm_action(prompt, back_to="the previous screen"):
     print(f"\nPress [B] to go back to {back_to}")
@@ -63,7 +71,6 @@ def confirm_action(prompt, back_to="the previous screen"):
         else:
             print("Please enter [Y], [N], or [B].")
 
-# A3 - Ask for a new value and validate it
 
 GENDERS = [
     ("female", "Female"),
@@ -144,11 +151,11 @@ def show_users_for_edit(connection, selected_user):
     print("        EDIT USER DETAILS")
     print("================================")
 
-    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
+    print(f"\nSelected: {selected_user['name']} ({selected_user['role']})")
 
 
     # Step 4 - Check whether the account is disabled
-    if selected_user[3] == "disabled":
+    if selected_user["account_status"] == "disabled":
         print("This account is disabled and cannot be edited.")
         return
 
@@ -157,7 +164,7 @@ def show_users_for_edit(connection, selected_user):
     print("1. Name")
     print("2. Email")
 
-    if selected_user[2] == "patient":
+    if selected_user["role"] == "patient":
         print("3. Emergency contact email")
         print("4. Gender")
         print("5. Date of birth")
@@ -180,15 +187,21 @@ def show_users_for_edit(connection, selected_user):
     ]
     selected_field = fields[field_number - 1]
 
-    details = get_user_details(connection, selected_user[0])
-    old_value = details[field_number - 1]
+    # The columns that get_user_details returns, in the same order as the fields
+    field_columns = [
+        "name", "email", "emergency_contact_email",
+        "gender", "date_of_birth"
+    ]
+
+    details = get_user_details(connection, selected_user["user_id"])
+    old_value = details[field_columns[field_number - 1]]
 
     print(f"\nSelected field: {selected_field}")
     print(f"Current value: {readable_value(field_number, old_value)}")
 
 
     # Step 7 - Ask for a new, valid value
-    new_value = ask_new_value(connection, selected_user[0], field_number)
+    new_value = ask_new_value(connection, selected_user["user_id"], field_number)
 
     if new_value is None:
         print("Editing cancelled. No changes saved.")
@@ -198,7 +211,7 @@ def show_users_for_edit(connection, selected_user):
     try:
         success = update_user_detail(
             connection,
-            selected_user[0],
+            selected_user["user_id"],
             field_number,
             new_value
         )
@@ -209,7 +222,7 @@ def show_users_for_edit(connection, selected_user):
 
     if success:
         print(
-            f"\nSuccessfully updated {selected_field} for {selected_user[1]}: "
+            f"\nSuccessfully updated {selected_field} for {selected_user['name']}: "
             f"{readable_value(field_number, old_value)} -> "
             f"{readable_value(field_number, new_value)}."
         )
@@ -226,21 +239,21 @@ def show_delete_user(connection, selected_user):
     print("           DELETE USER")
     print("================================")
 
-    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
+    print(f"\nSelected: {selected_user['name']} ({selected_user['role']})")
 
     # Step 3 - Show the consequences
     bookings, patients = get_disable_impact(
-        connection, selected_user[0]
+        connection, selected_user["user_id"]
     )
 
-    print(f"\nDeleting {selected_user[1]} will:")
+    print(f"\nDeleting {selected_user['name']} will:")
     print("- Permanently remove their account and related records")
     print(f"- Remove {len(bookings)} future live booking(s)")
 
     if bookings:
         print("- Record cancellation emails for both sides")
 
-    if selected_user[2] == "practitioner":
+    if selected_user["role"] == "practitioner":
         print(f"- Unallocate {len(patients)} patient(s)")
 
     # Step 4 - Confirm deletion
@@ -252,13 +265,14 @@ def show_delete_user(connection, selected_user):
 
     # Step 5 - Delete from the database
     try:
-        success = delete_user(connection, selected_user[0])
+        success = delete_user(connection, selected_user["user_id"])
     except (sqlite3.Error, RuntimeError) as error:
-        print(f"Deletion failed. No changes saved: {error}")
+        print(f"Deletion failed. No changes saved: {error_text(error)}")
         return
 
     if success:
-        print(f"Successfully deleted {selected_user[1]}.")
+        email_admins_about_queued_alerts(connection)
+        print(f"Successfully deleted {selected_user['name']}.")
         return True
     else:
         print("Unable to delete this user.")
@@ -270,21 +284,21 @@ def show_disable_user(connection, selected_user):
     print("          DISABLE USER")
     print("================================")
 
-    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
+    print(f"\nSelected: {selected_user['name']} ({selected_user['role']})")
 
 
     # Show consequences before confirmation
     bookings, patients = get_disable_impact(
-        connection, selected_user[0]
+        connection, selected_user["user_id"]
     )
 
-    names = ", ".join(patient[0] for patient in patients)
+    names = ", ".join(patient["name"] for patient in patients)
 
-    print(f"\nDisabling {selected_user[1]} will:")
+    print(f"\nDisabling {selected_user['name']} will:")
     print(f"- Cancel {len(bookings)} future booking(s)")
     print("- Record cancellation emails for both sides")
 
-    if selected_user[2] == "practitioner":
+    if selected_user["role"] == "practitioner":
         print(f"- Unallocate {len(patients)} patient(s): {names or 'None'}")
     elif patients:
         print("- Remove their allocation to an MHWP")
@@ -297,13 +311,14 @@ def show_disable_user(connection, selected_user):
         return
 
     try:
-        success = disable_user(connection, selected_user[0])
+        success = disable_user(connection, selected_user["user_id"])
     except (sqlite3.Error, ValueError) as error:
-        print(f"Unable to disable this user: {error}")
+        print(f"Unable to disable this user: {error_text(error)}")
         return False
 
     if success:
-        print(f"Successfully disabled {selected_user[1]}.")
+        email_admins_about_queued_alerts(connection)
+        print(f"Successfully disabled {selected_user['name']}.")
         return True
     else:
         print("Unable to disable this user.")
@@ -317,9 +332,9 @@ def show_enable_user(connection, selected_user):
     print("         RE-ENABLE USER")
     print("================================")
 
-    print(f"\nSelected: {selected_user[1]} ({selected_user[2]})")
+    print(f"\nSelected: {selected_user['name']} ({selected_user['role']})")
 
-    print(f"\nRe-enabling {selected_user[1]} will:")
+    print(f"\nRe-enabling {selected_user['name']} will:")
     print("- Make the account active again")
     print("- Not restore past allocations or cancelled bookings")
 
@@ -330,20 +345,20 @@ def show_enable_user(connection, selected_user):
         return False
 
     try:
-        success = enable_user(connection, selected_user[0])
+        success = enable_user(connection, selected_user["user_id"])
     except sqlite3.Error as error:
-        print(f"Unable to re-enable this user: {error}")
+        print(f"Unable to re-enable this user: {error_text(error)}")
         return False
 
     if success:
-        print(f"Successfully re-enabled {selected_user[1]}.")
+        print(f"Successfully re-enabled {selected_user['name']}.")
         return True
     else:
         print("Unable to re-enable this user.")
         return False
 
 
-def print_table(headers, rows):
+def print_table(headers, rows, solid_line=False):
     if not rows:
         print("None")
         return
@@ -370,139 +385,42 @@ def print_table(headers, rows):
         return ("  " + "   ".join(cells)).rstrip()
 
     print(format_row(headers))
-    print("  " + "---".join("-" * width for width in widths))
+
+    if solid_line:
+        # One unbroken line under the titles
+        print("  " + "-" * (sum(widths) + 3 * (len(widths) - 1)))
+    else:
+        print("  " + "---".join("-" * width for width in widths))
 
     for row in rows:
         print(format_row(row))
 
 
 
-def show_allocation_list(patients):
+def show_mhwp_patients(connection, mhwp):
+    get_patients = lambda: get_mhwp_patients(connection, mhwp["user_id"])
 
-    print("\nALLOCATIONS\n")
+    def return_row_text(number, patient):
+        return (
+            f"{number:<5}{patient['user_id']:<8}"
+            f"{patient['name']:<25}{patient['account_status']}"
+        )
 
-    allocated = [
-        (patient[0], patient[1])
-        for patient in patients
-        if patient[1] is not None
-    ]
+    if not get_patients():
+        print(f"\n{mhwp['name']} has no patients.")
+        input("\nPress Enter to continue...")
+        return
 
-    print_table(["Patient", "MHWP"], allocated)
-
-    
-    print("\nUNALLOCATED PATIENTS\n")
-
-    unallocated = [
-        (patient[0], "disabled" if patient[2] == "disabled" else "active")
-        for patient in patients
-        if patient[1] is None
-    ]
-
-    print_table(["Patient", "Status"], unallocated)
-
-
-# A7 - Display the basic Admin summary
-
-def show_admin_summary(connection):
-    users = get_user_statuses(connection)
-
-    print("\n================================")
-    print("          ADMIN SUMMARY")
-    print("================================")
-
-    print("\nUSERS\n")
-
-    user_rows = []
-
-    for role in ["admin", "practitioner", "patient"]:
-        total = 0
-        disabled = 0
-
-        for user in users:
-            if user[0] == role:
-                total += 1
-
-                if user[1] == "disabled":
-                    disabled += 1
-
-        user_rows.append((role, total, disabled))
-
-    print_table(["Role", "Total", "Disabled"], user_rows)
-
-
-    patients = get_patient_allocations(connection)
-
-    unallocated = 0
-    unallocated_disabled = 0
-
-    for patient in patients:
-        if patient[1] is None:
-            unallocated += 1
-
-            if patient[2] == "disabled":
-                unallocated_disabled += 1
-
-    allocation_rows = [
-        ("Allocated", len(patients) - unallocated),
-        ("Unallocated", unallocated)
-    ]
-
-    if unallocated_disabled:
-        allocation_rows.append(("  of which disabled", unallocated_disabled))
-
-    print("\nPATIENT ALLOCATIONS\n")
-    print_table(["Patients", "Count"], allocation_rows)
-
-
-    # Step 6 - Show total weekly bookings by status
-    bookings = get_weekly_booking_totals(connection)
-
-    totals = {
-        "requested": 0,
-        "confirmed": 0,
-        "cancelled": 0
-    }
-
-    for booking in bookings:
-        status = booking[0]
-        count = booking[1]
-
-        if status in totals:
-            totals[status] = count
-
-    print("\nBOOKINGS THIS WEEK BY STATUS\n")
-    print_table(
-        ["Status", "Bookings"],
-        [
-            ("Requested", totals["requested"]),
-            ("Confirmed", totals["confirmed"]),
-            ("Cancelled", totals["cancelled"])
-        ]
+    show_paged_list(
+        load_items=get_patients,
+        screen_title=f"PATIENTS OF {mhwp['name'].upper()}",
+        column_titles=f"{'No':<5}{'ID':<8}{'Name':<25}{'Status'}",
+        make_row_text=return_row_text,
+        item_name="patient",
+        back_to="the MHWP",
+        search_columns=("user_id", "name"),
+        search_hint="name or ID",
     )
-
-
-    # Step 2 - Show number of patients per MHWP
-    mhwps = get_mhwp_patient_counts(connection)
-
-    print("\nPATIENTS PER MHWP\n")
-    print_table(
-        ["MHWP", "Patients"],
-        [(mhwp[0], mhwp[1]) for mhwp in mhwps]
-    )
-
-
-    # Step 3 - Display weekly appointments per MHWP
-    bookings = get_mhwp_weekly_bookings(connection)
-
-    print("\nBOOKINGS THIS WEEK BY MHWP\n")
-    print_table(
-        ["MHWP", "Confirmed", "Requested", "Cancelled"],
-        [(booking[0], booking[1], booking[2], booking[3]) for booking in bookings]
-    )
-
-
-    if confirm_action("\nShow the full allocation list? (y/n): "):
-        show_allocation_list(patients)
 
 
 # Display patients or practitioners, 10 per page
@@ -510,51 +428,62 @@ def show_users_by_role(connection, role):
     def get_users():
         return [
             user for user in get_users_for_edit(connection)
-            if user[2] == role
+            if user["role"] == role
         ]
 
-    def show_row(number, user):
-        return f"{number:<5}{user[1]:<25}{user[4]:<20}{user[3]}"
+    def return_row_text(number, user):
+        return f"{number:<5}{user['name']:<25}{user['username']:<20}{user['account_status']}"
 
     # Returns True when the user list should close (after a delete or disable)
     def open_user(selected_user):
         def show_header():
             print("\n================================")
-            print(f"       {selected_user[1]}")
+            print(f"       {selected_user['name']}")
             print("================================")
-            print(f"{'Username:':<11}{selected_user[4]}")
-            print(f"{'Role:':<11}{selected_user[2]}")
-            print(f"{'Status:':<11}{selected_user[3]}")
+            print(f"{'Username:':<11}{selected_user['username']}")
+            print(f"{'Role:':<11}{selected_user['role']}")
+            print(f"{'Status:':<11}{selected_user['account_status']}")
 
         clear_screen()
         show_header()
 
         while True:
-            if selected_user[3] == "active":
+            if selected_user["account_status"] == "active":
                 print("\n1. Edit details")
             else:
                 print("\n1. Edit details (not available while disabled)")
 
             print("2. Delete user")
 
-            if selected_user[3] == "active":
+            if selected_user["account_status"] == "active":
                 print("3. Disable user")
             else:
                 print("3. Re-enable user")
 
+            # Only an MHWP has patients, so only an MHWP gets option 4
+            is_mhwp = selected_user["role"] == "practitioner"
+            if is_mhwp:
+                print("4. View patients")
+            last_option = "4" if is_mhwp else "3"
+
             print("\nPress [B] to go back to the user list\n")
 
-            action = input("Choose an option [1-3] or [B]: ").strip().lower()
+            action = input(f"Choose an option [1-{last_option}] or [B]: ").strip().lower()
 
             if action == "b":
                 return False
+
+            elif action == "4" and is_mhwp:
+                show_mhwp_patients(connection, selected_user)
+                clear_screen()
+                show_header()
 
             elif action == "1":
                 show_users_for_edit(connection, selected_user)
 
                 # Load the user again so the name and status are up to date
                 for user in get_users():
-                    if user[0] == selected_user[0]:
+                    if user["user_id"] == selected_user["user_id"]:
                         selected_user = user
                 show_header()
 
@@ -563,44 +492,41 @@ def show_users_by_role(connection, role):
                     return True
 
             elif action == "3":
-                if selected_user[3] == "active":
+                if selected_user["account_status"] == "active":
                     if show_disable_user(connection, selected_user):
                         return True
                 elif show_enable_user(connection, selected_user):
                     # Load the user again so the status is up to date
                     for user in get_users():
-                        if user[0] == selected_user[0]:
+                        if user["user_id"] == selected_user["user_id"]:
                             selected_user = user
                     show_header()
 
             else:
-                print("Please enter 1, 2, 3 or B.")
+                print(f"Please enter a number from 1 to {last_option}, or [B].")
 
     show_paged_list(
         load_items=get_users,
         screen_title=f"{role.upper()}S",
         column_titles=f"{'No':<5}{'Name':<25}{'Username':<20}{'Status'}",
-        make_row_text=show_row,
+        make_row_text=return_row_text,
         open_item=open_user,
         item_name="user",
         back_to="Manage Users",
-        search_columns=(1, 4)  # name and username
+        search_columns=("name", "username"),
     )
 
 
-
-# Write the bookings as a list
 def format_booking_dates(bookings):
     lines = []
 
     for booking in bookings:
-        when = datetime.fromisoformat(booking[1])
+        when = datetime.fromisoformat(booking["scheduled_time"])
         lines.append(f"- {when:%A %d %B %Y} at {when:%H:%M}")
 
     return "\n".join(lines)
 
 
-# Email the patient and the new MHWP about the new allocation
 def send_new_allocation_emails(
     connection, patient_id, patient_name, mhwp_id, mhwp_name
 ):
@@ -617,7 +543,33 @@ def send_new_allocation_emails(
     update_email_table(connection, mhwp_id, subject, mhwp_body)
 
 
-# Email the patient and the old MHWP about the removed allocation
+def send_open_alert_emails(
+    connection, patient_id, patient_name, mhwp_id, mhwp_name
+):
+    mhwp = connection.execute(
+        "SELECT email FROM users WHERE user_id = ?", (mhwp_id,)
+    ).fetchone()
+
+    alerts = [
+        alert for alert in get_open_alerts_for_patient(connection, patient_id)
+        if alert["mhwp_id"] == mhwp_id
+    ]
+
+    for alert in alerts:
+        created = alert["created_at"][:16].replace("T", " ")
+        body = (
+            f"Dear {mhwp_name},\n\n"
+            f"Alert #{alert['alert_id']} was recorded from a "
+            f"{alert['entry_type']} entry on {created}. Please review it in the "
+            f"Suicide Warning Alerts section of TherapyLink.\n\n"
+            f"Sincerely,\nTherapyLink"
+        )
+        if not send_real_email(
+            mhwp["email"], f"Risk alert for {patient_name}", body
+        ):
+            print("(The risk alert email could not be sent out, but the alert is saved under the notifications.)")
+
+
 def send_allocation_removed_emails(
     connection, patient_id, patient_name, old_mhwp_id, old_mhwp_name
 ):
@@ -635,7 +587,6 @@ def send_allocation_removed_emails(
     update_email_table(connection, old_mhwp_id, subject, mhwp_body)
 
 
-# Email the patient and the old MHWP about the cancelled bookings
 def send_allocation_change_emails(
     connection, patient_id, patient_name,
     old_mhwp_id, old_mhwp_name, cancelled, reallocated
@@ -649,11 +600,11 @@ def send_allocation_change_emails(
     subject = "Appointments Cancellation Notification"
 
     patient_body = (
-        f"Your future booking(s) with {old_mhwp_name} were cancelled "
+        f"Your future requested and confirmed booking(s) with {old_mhwp_name} were cancelled "
         f"because {reason}.\n\nCancelled appointments:\n{dates}"
     )
     mhwp_body = (
-        f"Future booking(s) with your patient {patient_name} were cancelled "
+        f"Future requested and confirmed booking(s) with your patient {patient_name} were cancelled "
         f"because {reason}.\n\nCancelled appointments:\n{dates}"
     )
 
@@ -661,13 +612,12 @@ def send_allocation_change_emails(
     update_email_table(connection, old_mhwp_id, subject, mhwp_body)
 
 
-# Allocate or remove the allocation
 def change_allocation_for_patient(connection, patient):
-    patient_id = patient[0]
-    patient_name = patient[1]
-    status = patient[2]
-    current_name = patient[3]
-    current_id = patient[4]
+    patient_id = patient["user_id"]
+    patient_name = patient["name"]
+    status = patient["account_status"]
+    current_name = patient["mhwp_name"]
+    current_id = patient["assigned_practitioner_id"]
 
     if status != "active":
         print(f"\n{patient_name} is disabled. Re-enable the user before changing the allocation.")
@@ -687,18 +637,27 @@ def change_allocation_for_patient(connection, patient):
 
     print("\nAvailable MHWPs:\n")
 
+    name_width = max(len("MHWP"), max(len(mhwp["name"]) for mhwp in mhwps))
+    leader = "-" * 9
+
+    header = f"{'No.':>4}   {'MHWP':<{name_width}}   {' ' * len(leader)}   Patients"
+    print(header)
+    print("-" * len(header))
+
     for number, mhwp in enumerate(mhwps, start=1):
-        marker = "  (current)" if mhwp[0] == current_id else ""
-        print(f"{number}. {mhwp[1]}{marker}")
+        marker = "   (current)" if mhwp["user_id"] == current_id else ""
+        print(
+            f"{number:>4}   {mhwp['name']:<{name_width}}   {leader}   "
+            f"{mhwp['patient_count']:<2}{marker}".rstrip()
+        )
 
     print("\n- Select an MHWP to reallocate the patient")
     print("▪ Press [R] to remove the current allocation")
     print("▪ Press [B] to go back to the allocation list\n")
 
-    # Choose a new MHWP, remove the allocation, or cancel
     while True:
         choice = input(
-            f"Choose an MHWP (1-{len(mhwps)}), R or B: "
+            f"Choose an MHWP (1-{len(mhwps)}), [R] or [B]: "
         ).strip().lower()
 
         if choice == "b":
@@ -717,20 +676,18 @@ def change_allocation_for_patient(connection, patient):
         if choice.isdigit() and 1 <= int(choice) <= len(mhwps):
             mhwp = mhwps[int(choice) - 1]
 
-            if mhwp[0] == current_id:
-                print(f"{patient_name} is already allocated to {mhwp[1]}.")
+            if mhwp["user_id"] == current_id:
+                print(f"{patient_name} is already allocated to {mhwp['name']}.")
                 return False
 
-            new_id = mhwp[0]
-            new_name = mhwp[1]
+            new_id = mhwp["user_id"]
+            new_name = mhwp["name"]
             break
 
-        print(f"Please enter a number from 1 to {len(mhwps)}, R or B.")
+        print(f"Please enter a number from 1 to {len(mhwps)}, [R] or [B].")
 
-    # Show the change and ask the Admin to confirm
     bookings = []
 
-    # The future bookings with the old MHWP will be cancelled
     if current_id is not None:
         bookings = get_future_bookings_with_mhwp(
             connection, patient_id, current_id
@@ -765,25 +722,25 @@ def change_allocation_for_patient(connection, patient):
         print("Allocation not changed. No changes saved.")
         return False
 
-    # Save the change
     try:
         success, cancelled = change_patient_allocation(
             connection, patient_id, new_id
         )
     except (sqlite3.Error, ValueError) as error:
-        print(f"Change failed. No changes saved: {error}")
+        print(f"Change failed. No changes saved: {error_text(error)}")
         return False
 
     if not success:
         print("Change failed. Please check that both users are active.")
         return False
 
+    email_admins_about_queued_alerts(connection)
+
     if new_id is None:
         print(f"Removed the MHWP from {patient_name}.")
     else:
         print(f"Successfully allocated {patient_name} to {new_name}.")
 
-    # Tell the patient and the old MHWP about the cancelled bookings
     if cancelled:
         print(f"Cancelled {len(cancelled)} future booking(s) with {current_name}.")
 
@@ -793,47 +750,234 @@ def change_allocation_for_patient(connection, patient):
             reallocated=new_id is not None
         )
 
-    # Tell the patient and the old MHWP that the allocation was removed
     if new_id is None:
         send_allocation_removed_emails(
             connection, patient_id, patient_name, current_id, current_name
         )
 
-    # Tell the patient and the new MHWP about the new allocation
     if new_id is not None:
         send_new_allocation_emails(
+            connection, patient_id, patient_name, new_id, new_name
+        )
+        send_open_alert_emails(
             connection, patient_id, patient_name, new_id, new_name
         )
 
     return success
 
 
-# Display all patients and their allocated MHWPs
 def show_allocation_menu(connection):
     def get_patients():
         return get_patients_for_allocation_menu(connection)
 
-    def show_row(number, patient):
-        mhwp = patient[3] or "None"
-        return f"{number:<5}{patient[1]:<25}{patient[5]:<14}{patient[2]:<12}{mhwp}"
+    def return_row_text(number, patient):
+        mhwp = patient["mhwp_name"] or "None"
+        return (
+            f"{number:<5}{patient['name']:<25}{patient['username']:<14}"
+            f"{patient['account_status']:<12}{mhwp}"
+        )
 
     def change_allocation(patient):
         change_allocation_for_patient(connection, patient)
 
-        # The list clears the screen next, so let the Admin read the result first
         input("\nPress Enter to continue...")
 
     show_paged_list(
         load_items=get_patients,
         screen_title="MANAGE ALLOCATIONS",
         column_titles=f"{'No':<5}{'Patient':<25}{'Username':<14}{'Status':<12}{'MHWP'}",
-        make_row_text=show_row,
+        make_row_text=return_row_text,
         open_item=change_allocation,
         item_name="patient",
         back_to="the Admin menu",
-        search_columns=(1, 3, 5)  # patient name, MHWP name and username
+        search_columns=("name", "mhwp_name", "username"),
     )
 
+
+def count_text(count, label):
+    return f"{count} {label} risk alert{'' if count == 1 else 's'}"
+
+
+def alert_summary_line(connection):
+    alerts = get_open_alerts(connection)
+    overdue = sum(1 for alert in alerts if alert["kind"] == "overdue")
+    unallocated = sum(1 for alert in alerts if alert["kind"] == "unallocated")
+
+    line = (
+        f"{count_text(overdue, 'overdue')}. "
+        f"{count_text(unallocated, 'unallocated')}."
+    )
+
+    if overdue + unallocated == 0:
+        return line
+
+    return (
+        f"URGENT: {overdue + unallocated} risk alert(s) need attention.\n" + line
+    )
+
+
+def format_action_time(saved_time):
+    return datetime.fromisoformat(saved_time).strftime("%d %b %H:%M")
+
+
+def handled_text(action, saved_time):
+    if not action:
+        return "-"
+    return f"{action.capitalize()} {format_action_time(saved_time)}"
+
+
+def seen_text(acknowledged_at):
+    if not acknowledged_at:
+        return "Not seen"
+    return format_action_time(acknowledged_at)
+
+
+def open_risk_alert(connection, alert):
+    patient_id = alert["patient_id"]
+    patient_name = alert["patient_name"]
+    patient_username = alert["patient_username"]
+    created_at = alert["created_at"]
+    kind = alert["kind"]
+    mhwp_id = alert["mhwp_id"]
+    mhwp_name = alert["mhwp_name"]
+    mhwp_username = alert["mhwp_username"]
+    mhwp_email = alert["mhwp_email"]
+    handled = {
+        "action": alert["admin_action"],
+        "at": alert["admin_action_at"],
+    }
+
+    def show_header():
+        print("\n================================")
+        print("          RISK ALERT")
+        print("================================")
+        print(f"{'Patient:':<10}{patient_name}")
+        print(f"{'Username:':<10}{patient_username}")
+        print(f"{'Created:':<10}{created_at}")
+
+        if kind == "unallocated":
+            print(f"{'Status:':<10}Unallocated (patient has no MHWP)")
+        else:
+            if kind == "overdue":
+                print(f"{'Status:':<10}Overdue (open with {mhwp_name})")
+            else:
+                print(f"{'Status:':<10}Open with {mhwp_name}")
+            print(f"{'Seen:':<10}{seen_text(alert['acknowledged_at'])}")
+
+        if handled["action"]:
+            print(
+                f"{'Handled:':<10}"
+                f"{handled_text(handled['action'], handled['at'])}"
+            )
+
+    message = ""
+
+    while True:
+        clear_screen()
+        show_header()
+        if message:
+            print(message)
+            message = ""
+
+        if kind == "overdue":
+            print("\n[C] Contact the MHWP")
+        print("[A] Allocate the patient")
+        print("\nPress [B] to go back to the risk alert list\n")
+
+        choices = "C, A or B" if kind == "overdue" else "A or B"
+        action = input(f"Choose {choices}: ").strip().lower()
+
+        if action == "b":
+            return False
+
+        elif action == "c" and kind == "overdue":
+            message = (
+                f"\nMHWP:     {mhwp_name}\n"
+                f"Username: {mhwp_username}\n"
+                f"Email:    {mhwp_email}"
+            )
+
+            if handled["action"] == "contacted":
+                print(message)
+                print(
+                    f"\nAn email was already sent to {mhwp_name} on "
+                    f"{format_action_time(handled['at'])}."
+                )
+                if not confirm_action(
+                    "\nSend another email? (y/n): ", back_to="this alert"
+                ):
+                    message += "\n\nNo new email was sent."
+                    continue
+
+            sent = update_email_table(
+                connection, mhwp_id,
+                "Overdue Risk Alert Needs Your Attention",
+                f"An admin asks you to review an overdue risk alert "
+                f"for your patient {patient_name}. The alert was created "
+                f"on {created_at[:16].replace('T', ' ')}.",
+                show_warning=False
+            )
+            record_admin_alert_handling(connection, alert["alert_id"], "contacted")
+            handled["action"] = "contacted"
+            handled["at"] = datetime.now().isoformat(timespec="seconds")
+
+            if sent:
+                message += f"\n\nA risk alert email was sent to {mhwp_name}."
+            else:
+                message += (
+                    f"\n\nThe email to {mhwp_name} could not be sent out, "
+                    f"but it is saved under the notifications."
+                )
+
+        elif action == "a":
+            patients = [
+                patient for patient in get_patients_for_allocation_menu(connection)
+                if patient["user_id"] == patient_id
+            ]
+
+            change_allocation_for_patient(connection, patients[0])
+            input("\nPress Enter to continue...")
+            return False
+
+        else:
+            message = f"\nPlease enter {choices}."
+
+
+def show_risk_alerts(connection):
+    def get_alerts():
+        return get_open_alerts(connection)
+
+    def return_row_text(number, alert):
+        if alert["kind"] == "unallocated":
+            seen = "-"
+        elif alert["acknowledged_at"]:
+            seen = "Yes"
+        else:
+            seen = "No"
+
+        return (
+            f"{number:<5}{alert['patient_name']:<25}{alert['patient_username']:<14}"
+            f"{alert['created_at'][:16].replace('T', ' '):<18}"
+            f"{alert['kind']:<13}"
+            f"{seen:<6}"
+            f"{handled_text(alert['admin_action'], alert['admin_action_at'])}"
+        )
+
+    show_paged_list(
+        load_items=get_alerts,
+        screen_title="RISK ALERTS",
+        column_titles=(
+            f"{'No':<5}{'Patient':<25}{'Username':<14}"
+            f"{'Created':<18}{'Type':<13}{'Seen':<6}{'Handled'}"
+        ),
+        make_row_text=return_row_text,
+        open_item=lambda alert: open_risk_alert(connection, alert),
+        item_name="risk alert",
+        back_to="the Admin menu",
+        search_columns=("patient_name", "patient_username"),
+        action_text="open",
+        search_hint="patient name or username",
+    )
 
 
 # Display the main Admin menu
@@ -843,13 +987,17 @@ def admin_menu(connection, admin_id):
             "\n================================\n"
             "          ADMIN MENU\n"
             "================================\n"
+        )
+        print(alert_summary_line(connection) + "\n")
+        print(
             "1. Manage Users\n"
             "2. Manage Allocations\n"
-            "3. View Reports\n"
-            "4. Log Out\n"
+            "3. Manage Risk Alerts\n"
+            "4. View Reports\n"
+            "5. Log Out\n"
         )
 
-        choice = input("Choose an option (1-4): ").strip()
+        choice = input("Choose an option [1-5]: ").strip()
 
         if choice == "1":
             clear_screen()
@@ -877,18 +1025,23 @@ def admin_menu(connection, admin_id):
                     break
 
                 else:
-                    print("Please enter 1, 2 or B.")
+                    print("Please enter [1], [2] or [B].")
 
 
         elif choice == "2":
             show_allocation_menu(connection)
 
         elif choice == "3":
-            screen_reports(connection)
+            show_risk_alerts(connection)
 
         elif choice == "4":
+            from admin_reports import screen_reports
+
+            screen_reports(connection)
+
+        elif choice == "5":
             print("You have been logged out.")
             return
 
         else:
-            print("Please enter a number from [1-4].")
+            print("Please enter a number from [1-5].")

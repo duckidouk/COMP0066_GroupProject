@@ -6,6 +6,7 @@ from resource_search import recommend_automatic_resources
 from suicide_warning import (
     contains_suicide_warning_language,
     create_suicide_warning_alert,
+    send_admin_alert_emails,
 )
 
 EntryType = Literal["mood", "journal"]
@@ -112,6 +113,12 @@ def log_patient_entry(
             "Please try again."
         )
         return
+
+    if warning_detected:
+        try:
+            send_admin_alert_emails(connection)
+        except sqlite3.Error:
+            pass
 
     if not warning_detected:
         try:
