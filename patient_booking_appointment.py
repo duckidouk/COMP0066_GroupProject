@@ -41,7 +41,7 @@ def appointment_menu(connection,patient_id):
             case "3":
                 #GOES BACK TO patient_menu
                 clear_screen()
-                return            
+                return
             case _:
                 print("Please enter a number from 1 to 3.")
 
@@ -57,26 +57,32 @@ def pretty_format(day):
     return day.strftime("%a %d/%m/%y")
 
 #ASK THE USER FOR A DATE (MADE A FUNCTION TO REDUCE REPETITION WHEN ASKING FOR A DATE RANGE. ALSO CHECKS THE FORMAT OF THE DATE)
-#CHECKS: WHETHER ITS A DIGIT, ONLY 2 VALUES (MONTH AND DAY), VALID DATE, IF ITS LESS THAN TODAYS DATE 
+#CHECKS: WHETHER ITS A DIGIT, ONLY 2 VALUES (MONTH AND DAY), VALID DATE, IF ITS LESS THAN TODAYS DATE
 def ask_user_for_date(prompt):
     today_date = datetime.date.today()
     while True:
-        result = input(prompt).strip()
-        if result.lower() in ('b','back'):
-            return None
+        try:
+            result = input(prompt).strip()
+            if result.lower() in ('b','back'):
+                return None
 
-        split_date = result.split("/") #CHECK THAT IT'S DIGIT AND ONLY 2 VALUES HAVE BEEN PROVIDED
-        #print(split_date)
-        if len(split_date) != 2 or not all(split_date[i].isdigit() for i in range(len(split_date))):
-            print("Please enter a valid date as DD/MM - e.g. 11/12\n")
-            continue
+            split_date = result.split("/") #CHECK THAT IT'S DIGIT AND ONLY 2 VALUES HAVE BEEN PROVIDED
+            #print(split_date)
+            if len(split_date) != 2 or not all(split_date[i].isdigit() for i in range(len(split_date))):
+                print("Please enter a valid date as DD/MM - e.g. 11/12\n")
+                continue
 
-        day,month = int(split_date[0]),int(split_date[1]) 
+            day,month = int(split_date[0]),int(split_date[1])
+        except ValueError:
+            print('Value error')
+            input('Press enter to go back')
+            return
+
 
         try:
             if month < today_date.month:
                 year = today_date.year + 1 #DEFAULT YEAR = CURRENT YEAR BUT IF THE MONTH IS LESS THAN CURRENT MONTH THEN IT'S FOR NEXT YEAR
-            else: 
+            else:
                 year = today_date.year
             chosen_date = datetime.date(year,month,day)
             #print(chosen_date)
@@ -84,10 +90,10 @@ def ask_user_for_date(prompt):
             print("Thats not a valid date\n")
             continue
 
-        if chosen_date < today_date: 
+        if chosen_date < today_date:
             print('Selected date is in the past\n')
             continue
-    
+
         return chosen_date
 
 #SELECTING A DATE RANGE TO ADD AS INPUT FOR VIEWING THE CALENDAR
@@ -119,7 +125,7 @@ def ask_user_for_date_range():
         print("\nSearching for slots between: ", pretty_format(start_date), "--", pretty_format(end_date), '\n')
         return start_date, end_date
 
-#ALLOW THE USER TO SELECT A SLOT TO BOOK 
+#ALLOW THE USER TO SELECT A SLOT TO BOOK
 def choose_slot(slots):
     while True:
         chosen = (input("\nWhich slot would you like to book? Enter 'b' to return to Appointment Menu\n")).strip()
@@ -138,13 +144,13 @@ def user_confirmation(question_asked):
             return True
         elif answer in ('n','no'):
             return False
-        else: 
+        else:
             print('Please answer y or n')
 
 #----------------- Appointment Booking ---------------------------------------------
 #THIS SECTION REFERS TO APPOINTMENT BOOKING (WHEN THE USER PRESSES 1 ON THE APPOINTMENT MENU)
 
-#GET THE PRACTITIONERS ID 
+#GET THE PRACTITIONERS ID
 def get_practitioner_id(connection, patient_id):
     practitioner_id = connection.execute(
         """
@@ -217,25 +223,25 @@ def show_month(connection, practitioner_id, patient_id, first_day, last_day):
 
 #ABOVE WAS TO SHOW THE CALENDAR (ONLY FOR AESTHETICS AND TO SHOW A CALENDAR)
 #THE ACTUAL BOOKING OF APPOINTMENTS IS DONE USING THE DISPLAY_AVAILABLE_SLOTS FUNCTION
-  
+
 def display_available_slots(connection,patient_id, practitioner_id, startdate,enddate):
-    #GET ALL APPOINTMENTS BETWEEN THE TWO DATES THAT WERE INSERTED BY THE USER 
+    #GET ALL APPOINTMENTS BETWEEN THE TWO DATES THAT WERE INSERTED BY THE USER
     #Example time in schema= 2026-11-13T11:00:00
     #SQL converts datetime into 2026-11-13<space>11:00:00 --> so all need to be converted using the isoformat to ensure that the time comparison can happen!!!
 
-    start_of_day = datetime.datetime.combine(startdate, datetime.time(9,0)).isoformat(timespec="seconds") 
+    start_of_day = datetime.datetime.combine(startdate, datetime.time(9,0)).isoformat(timespec="seconds")
     end_of_day = datetime.datetime.combine(enddate, datetime.time(17,0)).isoformat(timespec="seconds")
 
     appointments = connection.execute(
                 """
                 SELECT scheduled_time,patient_id FROM appointments
-                WHERE practitioner_id = ? 
+                WHERE practitioner_id = ?
                 AND scheduled_time >= ? AND scheduled_time < ?
                 AND status != 'cancelled'
                 """,
                 (practitioner_id, start_of_day, end_of_day),
             ).fetchall()
-    
+
     #Get a list of all the booked timings (from the SQL)
     booked_times = {}
     for i in appointments:
@@ -246,12 +252,12 @@ def display_available_slots(connection,patient_id, practitioner_id, startdate,en
     num = 1
     day = startdate
     while day <= enddate:
-        if day.weekday() < 5:                       
+        if day.weekday() < 5:
             print(f"\n{day:%A %d %B}")
             for hour in working_hours:
                 slot = datetime.datetime.combine(day, datetime.time(hour, 0))
                 if slot <= datetime.datetime.now():
-                    continue                       
+                    continue
                 if slot not in booked_times:
                     print(f"  {num:>2}. {slot:%H:%M}  free")
                     free_slots[num] = slot
@@ -266,7 +272,7 @@ def display_available_slots(connection,patient_id, practitioner_id, startdate,en
 #USER SELECTS A SLOT --> APPOINTMENT IS MADE BY INSERTING THE APPOINTMENT INTO THE APPOINTMENTS TABLE IN SQL
 def make_appointment(connection,patient_id,practioner_id,selected_appointment_time,practioner_name):
 
-    try: 
+    try:
         with connection:
             booking = connection.execute(
                 """
@@ -281,14 +287,14 @@ def make_appointment(connection,patient_id,practioner_id,selected_appointment_ti
                 )
             )
 
-    #Added a check to ensure that the booking is unique and not double booked  
+    #Added a check to ensure that the booking is unique and not double booked
     except sqlite3.IntegrityError as error:
         #print(error)
         if "UNIQUE" not in str(error):
             raise
         print("Sorry, that slot has just been taken. Please choose another.")
         return None
-            
+
     print(f"Your request for {selected_appointment_time:%A %d %B} at {selected_appointment_time:%H:%M} has been sent.")
     print(f"It will be confirmed once {practioner_name} accepts it.\n")
     return booking.lastrowid
@@ -314,19 +320,19 @@ def booking_flow(connection,patient_id):
     if practitioner_id is None:
         print("You have not been assigned a practioner, kindly reach out to the Administration")
         return None
-     
+
     practitioner_name = get_practitioner_name(connection, practitioner_id)
     #print(practitioner_name)
 
     default_last_date = today_date + datetime.timedelta(max_number_of_days)
     print(f"\nPlease note that you can only book {max_number_of_days} days in advance. You may check availabilty between",pretty_format(today_date),"and ",pretty_format(default_last_date),".\n")
 
-    while True: 
+    while True:
         date_range = ask_user_for_date_range()
         #print(date_range)
-        if date_range is None: 
+        if date_range is None:
             return None
-        
+
         start_date,end_date = date_range
         #print(start_date)
         #print(end_date)
@@ -336,20 +342,20 @@ def booking_flow(connection,patient_id):
         show_month(connection, practitioner_id, patient_id, start_date, end_date)
         #display = show_month(connection,practitioner_id,patient_id,2026,12,start_date,end_date)
         #print(display)
-        
+
         slots = display_available_slots(connection,patient_id,practitioner_id,start_date,end_date)
-        
+
         if start_date.weekday() in (5,6) and end_date.weekday() in (5,6):
             #print(start_date.weekday,end_date.weekday)
-            print("\nPractitioners do not work on Saturday and Sundays, kindly select a range between Monday-Friday")        
-        if not slots: 
+            print("\nPractitioners do not work on Saturday and Sundays, kindly select a range between Monday-Friday")
+        if not slots:
             input("\nPress Enter to return to the patient menu.")
             return
-        
+
         chosen = choose_slot(slots)
         if chosen is None:
             return None
-        
+
         if not user_confirmation(f"Book {chosen:%A %d %B} at {chosen:%H:%M} with {practitioner_name}?"):
             print("Nothing was booked.")
             return None
@@ -359,7 +365,7 @@ def booking_flow(connection,patient_id):
             input("Press Enter to go back to Appointment menu")
             return appointment_id
 
-        
+
 
 #----------------- Booking Summary and Cancellation ---------------------------------------------
 #THIS SECTION IS FOR VIEWING THE APPOINTMENTS (WHEN THE PATIENT PRESSES 2 ON THE APPOINTMENT MENU)
@@ -381,10 +387,10 @@ def print_bookings(connection, title, rows, index=None):
     for row in rows:
         when = datetime.datetime.fromisoformat(row["scheduled_time"])
         name = get_practitioner_name(connection, row["practitioner_id"])
-        if index is None: #for those cancelled there should be no number so it doesn't affect when trying to cancel                                  
+        if index is None: #for those cancelled there should be no number so it doesn't affect when trying to cancel
             print(f"     {when:%a %d %B at %H:%M}  with {name}")
         else:
-            number = len(index) + 1                        
+            number = len(index) + 1
             index[number] = row["appointment_id"]
             print(f"  {number}. {when:%a %d %B at %H:%M}  with {name}")
 
@@ -393,8 +399,8 @@ def cancel_appointment(connection, appointment_id, patient_id):
 #THE PATIENT CAN CANCEL THEIR APPOINTMENT >>> THIS TRIGGERS AN EMAIL TO BE SENT TO THE PATIENT AND THE PRACTITIONER
 #THIS SECTION WOULD NEED TO BE COORDINATED WITH THE MHWP GROUP --> We need to make sure that the cancelled ones are shown as free slots.
 # + Need to check that when a practioner makes a change to the status (i.e confirms it) it shows up correctly under Booking Summary
-    
-    with connection:                                  
+
+    with connection:
         cancelled = connection.execute(
             """
             UPDATE appointments SET status = 'cancelled'
@@ -407,7 +413,7 @@ def cancel_appointment(connection, appointment_id, patient_id):
         send_out_email(connection, appointment_id, 'cancellation') #Function under sending_emails.py to send out the email when the cancellation is done
     return True
 
-#Show patients' upcoming and cancelled appointments in different sections 
+#Show patients' upcoming and cancelled appointments in different sections
 def booking_summary_flow(connection, patient_id):
     while True:
         practitioner_id = get_practitioner_id(connection,patient_id)
@@ -416,7 +422,7 @@ def booking_summary_flow(connection, patient_id):
         print("\nSummary of your bookings\n")
         show_month(connection, practitioner_id, patient_id, today, last_day)
         #print(last_day)
-       
+
         appointments = get_upcoming_appointments(connection, patient_id)
         if not appointments:
             print("\nYou have no appointments booked,requested or cancelled.")
@@ -428,12 +434,12 @@ def booking_summary_flow(connection, patient_id):
         requested = [row for row in appointments if row["status"] == "requested"]
         cancelled = [row for row in appointments if row["status"] == "cancelled"]
 
-        index = {}                                         
+        index = {}
         print_bookings(connection, "Upcoming Bookings", confirmed, index)
         print_bookings(connection, "Requested Bookings", requested, index)
         print_bookings(connection, "Cancelled Bookings", cancelled) #no index parsed in the function call --> cancelled appointments wont be numbered as they cant be cancelled again
 
-        if not index:                                      
+        if not index:
             input("\nPress Enter to return to the patient menu.")
             return
 
@@ -463,9 +469,9 @@ def booking_summary_flow(connection, patient_id):
     #connection.row_factory = sqlite3.Row  # lets you use row["column_name"]
     #print(display_calendar(connection, 4))
     #(display_available_slots(connection,"mhwp1","2",date.today()+datetime.timedelta(1),date.today()+datetime.timedelta(2)))
-    #booking_flow(connection,1) 
+    #booking_flow(connection,1)
     #appointment_menu(connection,1)
-    #booking_summary_flow(connection,4) 
+    #booking_summary_flow(connection,4)
     #user = connection.execute("SELECT * FROM users WHERE user_id = ?", (4,)).fetchone()
     #patient_menu(connection,user)
     #appointment_menu(connection,4)
