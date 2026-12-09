@@ -1,9 +1,8 @@
 import sqlite3
 import datetime
+import plotext as plt
 import os
-import pandas as pd
 from utils import display_table, show_paged_list
-# import matplotlib.pyplot as plt
 from patient_booking_appointment import user_confirmation
 from sending_emails import send_out_email
 from patient_booking_appointment import show_month
@@ -350,7 +349,6 @@ class mhwp:
             # )
 
     def show_patient_moods(self, patient_id, patient_name):
-        os.system('clear')
         rows = self.connection.execute(
             """
             SELECT me.comment, me.score, me.created_at
@@ -364,27 +362,130 @@ class mhwp:
             (self.practitioner_id, patient_id)
         ).fetchall()
 
-        print(
-            "\n================================\n"
-            f"MOOD DASHBOARD: {patient_name}\n"
-            "================================\n"
-        )
-        print("Mood Scale: 1 = best, 6 = worst\n")
+        while True:
+            os.system('clear')
+            print(
+                "\n================================\n"
+                f"MOOD DASHBOARD: {patient_name}\n"
+                "================================\n"
+            )
+            print("Mood Scale: 1 = best, 6 = worst\n")
+
+            if not rows:
+                print("\nThis patient has no mood entries yet.")
+            else:
+                table_rows = [
+                    (
+                        datetime.datetime.fromisoformat(row["created_at"]).strftime(
+                            "%d %b, %I:%M %p"
+                        ),
+                        f"{row['score']}/6",
+                        row["comment"] or "",
+                    )
+                    for row in rows
+                ]
+                display_table(("Date", "Mood", "Entry"), table_rows)
+
+            while True:
+                choice = input(
+                    "\nPress N for the past 30 days chart, or B to return: "
+                ).strip().lower()
+                if choice in ("n", "b"):
+                    break
+                print("Please enter N or B.")
+
+            if choice == "b":
+                return
+            self.show_patient_mood_chart(patient_id, patient_name)
+
+    def show_patient_mood_chart(self, patient_id, patient_name):
+        os.system('clear')
+        today = datetime.date.today()
+        start_date = today - datetime.timedelta(days=29)
+
+        rows = self.connection.execute(
+            """
+            SELECT date(me.created_at) AS day, me.score
+            FROM mood_entries AS me
+            JOIN patient_profiles AS pp
+                ON pp.patient_id = me.patient_id
+            WHERE pp.assigned_practitioner_id = ?
+                AND me.patient_id = ?
+                AND date(me.created_at) BETWEEN ? AND ?
+            ORDER BY datetime(me.created_at), me.mood_entry_id
+            """,
+            (self.practitioner_id,patient_id,start_date.isoformat(),today.isoformat(),
+            )
+        ).fetchall()
 
         if not rows:
-            print("\nThis patient has no mood entries yet.")
-        else:
-            table_rows = [
-                (
-                    datetime.datetime.fromisoformat(row["created_at"]).strftime(
-                        "%d %b, %I:%M %p"
-                    ),
-                    f"{row['score']}/6",
-                    row["comment"] or "",
-                )
-                for row in rows
-            ]
-            display_table(("Date", "Mood", "Entry"), table_rows)
+            print("\nNo mood entries in the past 30 days.")
+            self.b_for_return()
+            return
+
+        # plotext positioning
+        days = [(datetime.date.fromisoformat(row["day"]) - start_date).days
+            for row in rows]
+
+        scores = []
+
+        for row in rows:
+            scores.append(row["score"])
+
+        print(f"\nLatest mood: {scores[-1]}/6 ({rows[-1]['day']})")
+        print(f"Average recorded mood: {sum(scores) / len(scores):.1f}/6")
+        print(f"Entries recorded: {len(scores)}\n")
+
+        fig = plt.figure
+        fig.clear()
+        fig.plot_size(80, 20)
+        fig.title(f"{patient_name}: mood over the past 30 days")
+
+        # dot = recorded mood
+        mood_colours = {
+            1: (0, 200, 0),      # Green
+            2: (90, 170, 90),    # Muted green
+            3: (150, 150, 150),  # Grey
+            4: (190, 130, 130),  # Muted red
+            5: (220, 70, 70),    # Red
+            6: (255, 0, 0),      # Bright red
+        }
+        markers = []
+
+
+        markers = [
+            plt.marker("●", pixel=mood_colours[score])
+            for score in scores
+        ]
+
+
+
+        fig.draw(fig.signal(days, scores, marker=markers))
+        # markers.append(plt.marker("●", pixel=color))
+
+        # Dots
+        fig.draw(fig.signal(days, scores, marker=markers))
+
+        # seperator for weeks
+        ticks = [0, 7, 14, 21, 28]
+        labels = [
+            (start_date + datetime.timedelta(days=day)).strftime("%d %b")
+            for day in ticks
+        ]
+
+        fig.ruler("x").lim(0, 29).ticks(ticks, labels)
+        fig.ruler("x").grid(
+            style="dotted",
+            pixel=plt.pixel(foreground=(110, 110, 110)),
+        )
+        fig.ruler("y").lim(1, 6).ticks([1, 2, 3, 4, 5, 6])
+        fig.show()
+
+        print("\n1 = Excellent | 6 = Very low")
+        print("Red = worse | Green = better | Grey = unchanged or first entry")
+        print("Colours compare with the previous recorded entry.")
+        print("Days without an entry are left blank.")
+        print("Press B to return to the mood table.")
         self.b_for_return()
 
 
