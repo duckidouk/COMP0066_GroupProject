@@ -127,14 +127,22 @@ def ask_user_for_date_range():
 
 #ALLOW THE USER TO SELECT A SLOT TO BOOK
 def choose_slot(slots):
-    while True:
-        chosen = (input("\nWhich slot would you like to book? Enter 'b' to return to Appointment Menu\n")).strip()
-        if chosen.lower() in ('b','back'):
-            return None
-        if chosen.isdigit() and int(chosen) in slots:
-            return slots[int(chosen)]
-        else:
-            print(f"Please enter a number between 1 and {len(slots)}.")
+    try:
+        while True:
+            chosen = (input("\nWhich slot would you like to book? Enter 'b' to return to Appointment Menu\n")).strip()
+            if chosen.lower() in ('b','back'):
+                return None
+            if chosen.isdigit() and int(chosen) in slots:
+                return slots[int(chosen)]
+            else:
+                print(f"Please enter a number between 1 and {len(slots)}.")
+    except ValueError:
+        print('Value error')
+        input('Press enter to go back')
+        return
+    except Exception as e:
+        print(e)
+
 
 #ASK USER CONFIRMATION (THIS FUNCTION TO BE USED BY THE TEAM) --> ONLY FOR YES OR NO QUESTIONS
 def user_confirmation(question_asked):
