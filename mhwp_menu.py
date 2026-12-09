@@ -77,7 +77,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
 
             case "4":
                 os.system('clear')
-                practitioner.getemails()                
+                practitioner.getemails()
 
             case "b":
                 os.system('clear')
@@ -1029,6 +1029,15 @@ class mhwp:
             search_hint="journal content"
        )
 
-
     def getemails(self):
-        return email_list(self.connection,self.practitioner_id)
+        email = self.connection.execute(
+            "SELECT 1 FROM emails WHERE to_user_id = ? LIMIT 1",
+            (self.practitioner_id,)
+        ).fetchone()
+
+        if email is None:
+            print("You have no emails.\n")
+            input("Press Enter to return to the menu.")
+            return
+
+        return email_list(self.connection, self.practitioner_id)
