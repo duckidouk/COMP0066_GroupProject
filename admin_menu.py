@@ -27,6 +27,7 @@ from utils import (
     is_valid_date_of_birth,
     is_valid_email,
     is_valid_name,
+    normalize_name,
     show_paged_list,
 )
 
@@ -115,7 +116,8 @@ def ask_new_value(connection, user_id, field_number):
 
 
         if field_number == 1:
-            valid = 2 <= len(value) <= 60 and is_valid_name(value)
+            value = normalize_name(value)
+            valid = is_valid_name(value)
 
         elif field_number == 2:
             if not is_valid_email(value):
@@ -141,6 +143,11 @@ def ask_new_value(connection, user_id, field_number):
             print("Use the format YYYY-MM-DD, for example 1998-12-31. "
                   "The date must be real, not in the future, "
                   "and not more than 200 years ago.")
+        elif field_number == 1:
+            print(
+                "Enter a name between 2 and 60 characters using letters, "
+                "spaces, hyphens, apostrophes, or periods."
+            )
         else:
             print("Invalid value. Please try again.")
 
@@ -227,7 +234,10 @@ def show_users_for_edit(connection, selected_user):
             f"{readable_value(field_number, new_value)}."
         )
     else:
-        print("Update failed. Please check that the account is active.")
+        print(
+            "Update failed. Please check that the account is active and "
+            "the name is valid."
+        )
 
 
 
