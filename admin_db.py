@@ -426,6 +426,37 @@ def move_practitioner_alerts_to_admin_queue(connection, mhwp_id):
     )
 
 
+def release_practitioner_resolved_alerts(connection, mhwp_id):
+    connection.execute(
+        """
+        UPDATE suicide_warning_alerts
+        SET recipient_type = 'admin_queue',
+            recipient_practitioner_id = NULL
+        WHERE recipient_practitioner_id = ?
+          AND status = 'resolved'
+        """,
+        (mhwp_id,)
+    )
+
+    connection.execute(
+        """
+        UPDATE suicide_warning_alerts
+        SET resolved_by = NULL
+        WHERE resolved_by = ?
+        """,
+        (mhwp_id,)
+    )
+
+    connection.execute(
+        """
+        UPDATE suicide_warning_alerts
+        SET acknowledged_by = NULL
+        WHERE acknowledged_by = ?
+        """,
+        (mhwp_id,)
+    )
+
+
 # A4 - Delete a patient or MHWP
 
 @atomic
@@ -493,6 +524,7 @@ def delete_user(connection, user_id):
     # Move warning alerts before deleting an MHWP
     if user["role"] == "practitioner":
         move_practitioner_alerts_to_admin_queue(connection, user_id)
+        release_practitioner_resolved_alerts(connection, user_id)
 
 
     # Step 2 - Delete the user
