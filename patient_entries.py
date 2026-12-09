@@ -20,6 +20,19 @@ MOOD_DESCRIPTORS = {
     6: "Very low",
 }
 MOOD_SCORE_OPTIONS = {"1", "2", "3", "4", "5", "6"}
+MIN_ENTRY_LENGTH = 10
+MIN_ENTRY_LETTERS = 5
+ENTRY_CONTENT_ERROR_MESSAGE = (
+    "\nPlease enter an entry with at least 10 characters, "
+    "including at least 5 letters.\n"
+)
+
+
+def is_valid_entry_content(content: str) -> bool:
+    return (
+        len(content) >= MIN_ENTRY_LENGTH
+        and sum(character.isalpha() for character in content) >= MIN_ENTRY_LETTERS
+    )
 
 
 def show_urgent_support_numbers(wait_for_return: bool = True) -> None:
@@ -59,9 +72,9 @@ def log_patient_entry(
 
         while True:
             content = input("Enter a brief comment about your mood: ").strip()
-            if sum(character.isalpha() for character in content) >= 3:
+            if is_valid_entry_content(content):
                 break
-            print("\nPlease enter a comment with at least 3 characters.\n")
+            print(ENTRY_CONTENT_ERROR_MESSAGE)
 
     if entry_type == "journal":
         print("\nJournal entry")
@@ -70,9 +83,9 @@ def log_patient_entry(
             content = input("Write your entry: ").strip()
             if content.casefold() == "b":
                 return
-            if content:
+            if is_valid_entry_content(content):
                 break
-            print("\nJournal entry cannot be empty.")
+            print(ENTRY_CONTENT_ERROR_MESSAGE)
 
     created_at = datetime.now().isoformat(timespec="seconds")
     warning_detected = contains_suicide_warning_language(content)
