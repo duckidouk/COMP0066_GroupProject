@@ -234,6 +234,16 @@ class mhwp:
                         next_appointment
                     ).strftime("%Y-%m-%d %H:%M")
 
+                condition_names = (
+                    patient["conditions"].split(", ")
+                    if patient["conditions"]
+                    else []
+                )
+                condition_text = ", ".join(condition_names[:2])
+                if len(condition_names) > 2:
+                    condition_text += ", ..."
+                condition_text = condition_text or "-"
+
                 table_rows.append(
                     (
                         number,
@@ -246,7 +256,7 @@ class mhwp:
                         patient["avg_mood_score_14d"]
                         if patient["avg_mood_score_14d"] is not None
                         else "-",
-                        patient["conditions"] or "-",
+                        condition_text,
                         next_appointment or "-",
                         "Y" if patient["has_open_suicide_alert"] else "",
                     )
@@ -310,7 +320,7 @@ class mhwp:
                 "1. Open patient's journal.\n"
                 "2. Look at patient's Mood entries. \n"
                 "3. Add a condition. \n"
-                "4. Remove a condition. \n"
+                "4. View and Remove a condition. \n"
                 "5. Add a note. \n"
                 "6. Recommend a resource. \n"
                 "7. Suicide alerts. \n"
