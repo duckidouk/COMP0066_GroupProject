@@ -3,9 +3,8 @@ import datetime
 import plotext as plt
 import os
 from utils import display_table, show_paged_list
-from patient_booking_appointment import user_confirmation
+from patient_booking_appointment import user_confirmation, show_month
 from sending_emails import send_out_email
-from patient_booking_appointment import show_month
 from suicide_warning import (
     acknowledge_suicide_warning_alert,
     resolve_suicide_warning_alert,
@@ -590,7 +589,7 @@ class mhwp:
             cursor = connection.execute(
                 """
                 UPDATE appointments SET status = 'confirmed'
-                WHERE appointment_id = ? AND practitioner_id = ? AND status != 'confirmed'
+                WHERE appointment_id = ? AND practitioner_id = ? AND status = 'requested'
                 """,
                 (appointment_id, self.practitioner_id),
             )
@@ -679,13 +678,12 @@ class mhwp:
             if action == "confirm":
                 updated = self.confirm_appointment(appointment_id)
                 new_status = "confirmed"
-                send_out_email(self.connection, appointment_id, 'confirmation')
             else:
                 updated = self.cancel_appointment(appointment_id)
                 new_status = "cancelled"
-                send_out_email(self.connection, appointment_id, 'cancellation')
 
             if updated:
+                send_out_email(self.connection, appointment_id, 'confirmation' if action == "confirm" else 'cancellation')
                 print(f"Appointment {new_status}.")
             else:
                 print("This booking could not be updated.")
