@@ -51,6 +51,8 @@ def run_user_menu(connection, user):
 
 
 def main():
+    initialize_database_if_needed()
+
     with closing(sqlite3.connect(DATABASE_PATH)) as connection:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
