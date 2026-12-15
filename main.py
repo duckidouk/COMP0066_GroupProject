@@ -1,4 +1,5 @@
 import sqlite3
+import sys
 from contextlib import closing
 
 from auth import login, register
@@ -86,6 +87,7 @@ def main():
 
 
 if __name__ == "__main__":
+
     try:
         main()
     except Exception as e:

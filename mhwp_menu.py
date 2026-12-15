@@ -1,12 +1,10 @@
 import sqlite3
 import datetime
+import plotext as plt
 import os
-import pandas as pd
 from utils import display_table, show_paged_list
-# import matplotlib.pyplot as plt
-from patient_booking_appointment import user_confirmation
+from patient_booking_appointment import user_confirmation, show_month
 from sending_emails import send_out_email
-from patient_booking_appointment import show_month
 from suicide_warning import (
     acknowledge_suicide_warning_alert,
     resolve_suicide_warning_alert,
@@ -46,7 +44,7 @@ def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
 
         print(
             "1. Show calendar\n"
-            "2. Patients List\n"
+            "2. Patient Dashboard\n"
             "3. Suicide alerts\n"
             "4. View Email Logs\n"
             "b. Log out\n"
@@ -211,11 +209,11 @@ class mhwp:
     def patient_dashboard(self):
         while True:
             os.system('clear')
-            patients = self.get_assigned_patients()
+            patients = self.get_patient_dashboard_rows()
 
             print(
                 "\n================================\n"
-                "        YOUR PATIENTS\n"
+                "      PATIENT DASHBOARD\n"
                 "================================\n")
 
             if not patients:
@@ -224,10 +222,59 @@ class mhwp:
                 return
 
             numbered = {}
+            table_rows = []
 
             for number, patient in enumerate(patients, start=1):
-                print(f"{number}. {patient['patient_name']}")
                 numbered[str(number)] = patient
+
+                next_appointment = patient["next_appointment"]
+                if next_appointment:
+                    next_appointment = datetime.datetime.fromisoformat(
+                        next_appointment
+                    ).strftime("%Y-%m-%d %H:%M")
+
+                condition_names = (
+                    patient["conditions"].split(", ")
+                    if patient["conditions"]
+                    else []
+                )
+                condition_text = ", ".join(condition_names[:2])
+                if len(condition_names) > 2:
+                    condition_text += ", ..."
+                condition_text = condition_text or "-"
+
+                table_rows.append(
+                    (
+                        number,
+                        patient["patient_name"],
+                        patient["date_of_birth"],
+                        patient["gender"].replace("_", " ").title(),
+                        patient["most_recent_mood_score"]
+                        if patient["most_recent_mood_score"] is not None
+                        else "-",
+                        patient["avg_mood_score_14d"]
+                        if patient["avg_mood_score_14d"] is not None
+                        else "-",
+                        condition_text,
+                        next_appointment or "-",
+                        "Y" if patient["has_open_suicide_alert"] else "",
+                    )
+                )
+
+            display_table(
+                (
+                    "No.",
+                    "Name",
+                    "DOB",
+                    "Gender",
+                    "Recent Mood",
+                    "Avg Mood (14d)",
+                    "Conditions",
+                    "Next Confirmed Appt",
+                    "Outstanding Suicide Alert",
+                ),
+                table_rows,
+            )
 
             choice = input(
                 "\nEnter a patient number or B to go back: "
@@ -239,6 +286,7 @@ class mhwp:
 
             if choice not in numbered:
                 print("Please enter a valid patient number.")
+                input("Press Enter to continue: ")
                 continue
 
             patient = numbered[choice]
@@ -271,7 +319,7 @@ class mhwp:
                 "1. Open patient's journal.\n"
                 "2. Look at patient's Mood entries. \n"
                 "3. Add a condition. \n"
-                "4. Remove a condition. \n"
+                "4. View and Remove a condition. \n"
                 "5. Add a note. \n"
                 "6. Recommend a resource. \n"
                 "7. Suicide alerts. \n"
@@ -350,7 +398,6 @@ class mhwp:
             # )
 
     def show_patient_moods(self, patient_id, patient_name):
-        os.system('clear')
         rows = self.connection.execute(
             """
             SELECT me.comment, me.score, me.created_at
@@ -364,27 +411,130 @@ class mhwp:
             (self.practitioner_id, patient_id)
         ).fetchall()
 
-        print(
-            "\n================================\n"
-            f"MOOD DASHBOARD: {patient_name}\n"
-            "================================\n"
-        )
-        print("Mood Scale: 1 = best, 6 = worst\n")
+        while True:
+            os.system('clear')
+            print(
+                "\n================================\n"
+                f"MOOD DASHBOARD: {patient_name}\n"
+                "================================\n"
+            )
+            print("Mood Scale: 1 = best, 6 = worst\n")
+
+            if not rows:
+                print("\nThis patient has no mood entries yet.")
+            else:
+                table_rows = [
+                    (
+                        datetime.datetime.fromisoformat(row["created_at"]).strftime(
+                            "%d %b, %I:%M %p"
+                        ),
+                        f"{row['score']}/6",
+                        row["comment"] or "",
+                    )
+                    for row in rows
+                ]
+                display_table(("Date", "Mood", "Entry"), table_rows)
+
+            while True:
+                choice = input(
+                    "\nPress N for the past 30 days chart, or B to return: "
+                ).strip().lower()
+                if choice in ("n", "b"):
+                    break
+                print("Please enter N or B.")
+
+            if choice == "b":
+                return
+            self.show_patient_mood_chart(patient_id, patient_name)
+
+    def show_patient_mood_chart(self, patient_id, patient_name):
+        os.system('clear')
+        today = datetime.date.today()
+        start_date = today - datetime.timedelta(days=29)
+
+        rows = self.connection.execute(
+            """
+            SELECT date(me.created_at) AS day, me.score
+            FROM mood_entries AS me
+            JOIN patient_profiles AS pp
+                ON pp.patient_id = me.patient_id
+            WHERE pp.assigned_practitioner_id = ?
+                AND me.patient_id = ?
+                AND date(me.created_at) BETWEEN ? AND ?
+            ORDER BY datetime(me.created_at), me.mood_entry_id
+            """,
+            (self.practitioner_id,patient_id,start_date.isoformat(),today.isoformat(),
+            )
+        ).fetchall()
 
         if not rows:
-            print("\nThis patient has no mood entries yet.")
-        else:
-            table_rows = [
-                (
-                    datetime.datetime.fromisoformat(row["created_at"]).strftime(
-                        "%d %b, %I:%M %p"
-                    ),
-                    f"{row['score']}/6",
-                    row["comment"] or "",
-                )
-                for row in rows
-            ]
-            display_table(("Date", "Mood", "Entry"), table_rows)
+            print("\nNo mood entries in the past 30 days.")
+            self.b_for_return()
+            return
+
+        # plotext positioning
+        days = [(datetime.date.fromisoformat(row["day"]) - start_date).days
+            for row in rows]
+
+        scores = []
+
+        for row in rows:
+            scores.append(row["score"])
+
+        print(f"\nLatest mood: {scores[-1]}/6 ({rows[-1]['day']})")
+        print(f"Average recorded mood: {sum(scores) / len(scores):.1f}/6")
+        print(f"Entries recorded: {len(scores)}\n")
+
+        fig = plt.figure
+        fig.clear()
+        fig.plot_size(80, 20)
+        fig.title(f"{patient_name}: mood over the past 30 days")
+
+        # dot = recorded mood
+        mood_colours = {
+            1: (0, 200, 0),      # Green
+            2: (90, 170, 90),    # Muted green
+            3: (150, 150, 150),  # Grey
+            4: (190, 130, 130),  # Muted red
+            5: (220, 70, 70),    # Red
+            6: (255, 0, 0),      # Bright red
+        }
+        markers = []
+
+
+        markers = [
+            plt.marker("●", pixel=mood_colours[score])
+            for score in scores
+        ]
+
+
+
+        fig.draw(fig.signal(days, scores, marker=markers))
+        # markers.append(plt.marker("●", pixel=color))
+
+        # Dots
+        fig.draw(fig.signal(days, scores, marker=markers))
+
+        # seperator for weeks
+        ticks = [0, 7, 14, 21, 28]
+        labels = [
+            (start_date + datetime.timedelta(days=day)).strftime("%d %b")
+            for day in ticks
+        ]
+
+        fig.ruler("x").lim(0, 29).ticks(ticks, labels)
+        fig.ruler("x").grid(
+            style="dotted",
+            pixel=plt.pixel(foreground=(110, 110, 110)),
+        )
+        fig.ruler("y").lim(1, 6).ticks([1, 2, 3, 4, 5, 6])
+        fig.show()
+
+        print("\n1 = Excellent | 6 = Very low")
+        print("Red = worse | Green = better | Grey = unchanged or first entry")
+        print("Colours compare with the previous recorded entry.")
+        print("Days without an entry are left blank.")
+        print("Press B to return to the mood table.")
         self.b_for_return()
 
 
@@ -439,7 +589,7 @@ class mhwp:
             cursor = connection.execute(
                 """
                 UPDATE appointments SET status = 'confirmed'
-                WHERE appointment_id = ? AND practitioner_id = ? AND status != 'confirmed'
+                WHERE appointment_id = ? AND practitioner_id = ? AND status = 'requested'
                 """,
                 (appointment_id, self.practitioner_id),
             )
@@ -528,13 +678,12 @@ class mhwp:
             if action == "confirm":
                 updated = self.confirm_appointment(appointment_id)
                 new_status = "confirmed"
-                send_out_email(self.connection, appointment_id, 'confirmation')
             else:
                 updated = self.cancel_appointment(appointment_id)
                 new_status = "cancelled"
-                send_out_email(self.connection, appointment_id, 'cancellation')
 
             if updated:
+                send_out_email(self.connection, appointment_id, 'confirmation' if action == "confirm" else 'cancellation')
                 print(f"Appointment {new_status}.")
             else:
                 print("This booking could not be updated.")
@@ -558,6 +707,65 @@ class mhwp:
             ORDER BY u.name, u.user_id
             """,
             (self.practitioner_id,),
+        ).fetchall()
+
+    def get_patient_dashboard_rows(self):
+        """Return assigned patients and the summary fields shown on the dashboard."""
+        return self.connection.execute(
+            """
+            SELECT
+                u.user_id AS patient_id,
+                u.name AS patient_name,
+                u.date_of_birth,
+                u.gender,
+                (
+                    SELECT me.score
+                    FROM mood_entries AS me
+                    WHERE me.patient_id = u.user_id
+                    ORDER BY datetime(me.created_at) DESC, me.mood_entry_id DESC
+                    LIMIT 1
+                ) AS most_recent_mood_score,
+                (
+                    SELECT ROUND(AVG(me.score), 1)
+                    FROM mood_entries AS me
+                    WHERE me.patient_id = u.user_id
+                      AND datetime(me.created_at) >= datetime('now', '-14 days')
+                ) AS avg_mood_score_14d,
+                (
+                    SELECT GROUP_CONCAT(condition_names.name, ', ')
+                    FROM (
+                        SELECT c.name
+                        FROM patient_conditions AS pc
+                        JOIN conditions AS c ON c.condition_id = pc.condition_id
+                        WHERE pc.patient_id = u.user_id
+                        ORDER BY c.name
+                    ) AS condition_names
+                ) AS conditions,
+                (
+                    SELECT MIN(a.scheduled_time)
+                    FROM appointments AS a
+                    WHERE a.patient_id = u.user_id
+                      AND a.practitioner_id = ?
+                      AND a.status = 'confirmed'
+                      AND datetime(a.scheduled_time) > datetime('now')
+                ) AS next_appointment,
+                EXISTS (
+                    SELECT 1
+                    FROM suicide_warning_alerts AS swa
+                    WHERE swa.patient_id = u.user_id
+                      AND swa.recipient_practitioner_id = ?
+                      AND swa.status = 'open'
+                ) AS has_open_suicide_alert
+            FROM patient_profiles AS pp
+            JOIN users AS u ON u.user_id = pp.patient_id
+            WHERE pp.assigned_practitioner_id = ?
+            ORDER BY u.name, u.user_id
+            """,
+            (
+                self.practitioner_id,
+                self.practitioner_id,
+                self.practitioner_id,
+            ),
         ).fetchall()
 
     def is_my_patient(self, patient_id):
@@ -928,54 +1136,54 @@ class mhwp:
 
 
 
-    def patient_record_flow(self):
-        os.system('clear')
-        while True:
-            patients = self.get_assigned_patients()
-            if not patients:
-                print("\nYou have no assigned patients.")
-                self.b_for_return()
-                return
+    # def patient_record_flow(self):
+    #     os.system('clear')
+    #     while True:
+    #         patients = self.get_assigned_patients()
+    #         if not patients:
+    #             print("\nYou have no assigned patients.")
+    #             self.b_for_return()
+    #             return
 
-            print("\nYour patients:")
-            numbered = {}
-            for number, row in enumerate(patients, start=1):
-                print(f"  {number}. {row['patient_name']}")
-                numbered[str(number)] = row
+    #         print("\nYour patients:")
+    #         numbered = {}
+    #         for number, row in enumerate(patients, start=1):
+    #             print(f"  {number}. {row['patient_name']}")
+    #             numbered[str(number)] = row
 
-            choice = input("Enter a patient number or B to go back: ").strip().lower()
-            if choice in ("b", "back"):
-                return
-            if choice not in numbered:
-                print(f"Please enter a number between 1 and {len(numbered)}, or press B to go back.")
-                continue
+    #         choice = input("Enter a patient number or B to go back: ").strip().lower()
+    #         if choice in ("b", "back"):
+    #             return
+    #         if choice not in numbered:
+    #             print(f"Please enter a number between 1 and {len(numbered)}, or press B to go back.")
+    #             continue
 
-            patient_id = numbered[choice]["patient_id"]
-            patient_name = numbered[choice]["patient_name"]
+    #         patient_id = numbered[choice]["patient_id"]
+    #         patient_name = numbered[choice]["patient_name"]
 
-            while True:
-                os.system('clear')
+    #         while True:
+    #             os.system('clear')
 
-                self.show_patient_record(patient_id, patient_name)
-                print(
-                    "\n1. Add a condition\n"
-                    "2. Remove a condition\n"
-                    "3. Add a note\n"
-                    "b. Back to patient list\n"
-                )
-                action = input("Choose an option (1, 2, 3, b): ").strip().lower()
+    #             self.show_patient_record(patient_id, patient_name)
+    #             print(
+    #                 "\n1. Add a condition\n"
+    #                 "2. Remove a condition\n"
+    #                 "3. Add a note\n"
+    #                 "b. Back to patient list\n"
+    #             )
+    #             action = input("Choose an option (1, 2, 3, b): ").strip().lower()
 
-                if action == "1":
-                    self.add_condition_flow(patient_id, patient_name)
-                elif action == "2":
-                    self.remove_condition_flow(patient_id, patient_name)
-                elif action == "3":
-                    self.add_note_flow(patient_id, patient_name)
-                elif action in ("b", "back"):
-                    os.system('clear')
-                    break
-                else:
-                    print("Please enter 1, 2, 3 or b.")
+    #             if action == "1":
+    #                 self.add_condition_flow(patient_id, patient_name)
+    #             elif action == "2":
+    #                 self.remove_condition_flow(patient_id, patient_name)
+    #             elif action == "3":
+    #                 self.add_note_flow(patient_id, patient_name)
+    #             elif action in ("b", "back"):
+    #                 os.system('clear')
+    #                 break
+    #             else:
+    #                 print("Please enter 1, 2, 3 or b.")
 
 
 

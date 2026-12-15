@@ -29,21 +29,24 @@ def appointment_menu(connection,patient_id):
         )
         choice = input("Choose an option (1-3): ").strip()
 
-        match choice:
-            case "1":
-                clear_screen()
-                booking_flow(connection,patient_id)
-                clear_screen()
-            case "2":
-                clear_screen()
-                booking_summary_flow(connection,patient_id)
-                clear_screen()
-            case "3":
-                #GOES BACK TO patient_menu
-                clear_screen()
-                return
-            case _:
-                print("Please enter a number from 1 to 3.")
+        try:
+            match choice:
+                case "1":
+                    clear_screen()
+                    booking_flow(connection,patient_id)
+                    clear_screen()
+                case "2":
+                    clear_screen()
+                    booking_summary_flow(connection,patient_id)
+                    clear_screen()
+                case "3":
+                    #GOES BACK TO patient_menu
+                    clear_screen()
+                    return
+                case _:
+                    print("Please enter a number from 1 to 3.")
+        except sqlite3.Error:
+            print("Sorry, something went wrong with the database. Please try again.")
 
 
 
@@ -61,32 +64,23 @@ def pretty_format(day):
 def ask_user_for_date(prompt):
     today_date = datetime.date.today()
     while True:
-        try:
-            result = input(prompt).strip()
-            if result.lower() in ('b','back'):
-                return None
+        result = input(prompt).strip()
+        if result.lower() in ('b','back'):
+            return None
 
-            split_date = result.split("/") #CHECK THAT IT'S DIGIT AND ONLY 2 VALUES HAVE BEEN PROVIDED
-            #print(split_date)
-            if len(split_date) != 2 or not all(split_date[i].isdigit() for i in range(len(split_date))):
-                print("Please enter a valid date as DD/MM - e.g. 11/12\n")
-                continue
-
-            day,month = int(split_date[0]),int(split_date[1])
-        except ValueError:
-            print('Value error')
-            input('Press enter to go back')
-            return
-
+        split_date = [part.strip() for part in result.split("/")] #CHECK THAT IT'S DIGIT AND ONLY 2 VALUES HAVE BEEN PROVIDED
+        if len(split_date) != 2 or not all(part.isdigit() for part in split_date):
+            print("Please enter a valid date as DD/MM - e.g. 11/12\n")
+            continue
 
         try:
+            day,month = int(split_date[0]),int(split_date[1]) 
             if month < today_date.month:
                 year = today_date.year + 1 #DEFAULT YEAR = CURRENT YEAR BUT IF THE MONTH IS LESS THAN CURRENT MONTH THEN IT'S FOR NEXT YEAR
             else:
                 year = today_date.year
             chosen_date = datetime.date(year,month,day)
-            #print(chosen_date)
-        except ValueError:
+        except (ValueError, OverflowError): #OverflowError = HUGE NUMBERS LIKE 99999999999999999999
             print("Thats not a valid date\n")
             continue
 
@@ -125,18 +119,26 @@ def ask_user_for_date_range():
         print("\nSearching for slots between: ", pretty_format(start_date), "--", pretty_format(end_date), '\n')
         return start_date, end_date
 
+#TURNS TEXT INTO A WHOLE NUMBER. RETURNS None (INSTEAD OF CRASHING) FOR THINGS LIKE '²' OR A 5000-DIGIT NUMBER
+def to_int(text):
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
 #ALLOW THE USER TO SELECT A SLOT TO BOOK
 def choose_slot(slots):
     while True:
         chosen = (input("\nWhich slot would you like to book? Enter 'b' to return to Appointment Menu\n")).strip()
         if chosen.lower() in ('b','back'):
             return None
-        if chosen.isdigit() and int(chosen) in slots:
-            return slots[int(chosen)]
-        else:
-            print(f"Please enter a number between 1 and {len(slots)}.")
+        number = to_int(chosen) if chosen.isdigit() else None
+        if number in slots:
+            return slots[number]
+        print(f"Please enter a number between 1 and {len(slots)}.")
 
-#ASK USER CONFIRMATION (THIS FUNCTION TO BE USED BY THE TEAM) --> ONLY FOR YES OR NO QUESTIONS
+
+#ASK USER CONFIRMATION (all of yall can use this function also) --> ONLY FOR YES OR NO QUESTIONS
 def user_confirmation(question_asked):
     while True:
         answer = input(f"{question_asked}: (y/n)\n").strip().lower()
@@ -205,10 +207,10 @@ def show_month(connection, practitioner_id, patient_id, first_day, last_day):
                 this_date = datetime.date(year, month, day)
                 if not (first_day <= this_date <= last_day):
                     line += " .  "
-                elif patient_id is None:        #practitioner: every day they have a booking
+                elif patient_id is None:        #practitioner:every day they have a booking
                     mark = "*" if this_date in practitioner_dates else " "
                     line += f"{day:>2}{mark} "
-                else:                           #patient: only their own days
+                else:                           #patient:only their own days
                     mark = "*" if this_date in my_dates else " "
                     line += f"{day:>2}{mark} "
             print(line)
@@ -271,6 +273,10 @@ def display_available_slots(connection,patient_id, practitioner_id, startdate,en
 
 #USER SELECTS A SLOT --> APPOINTMENT IS MADE BY INSERTING THE APPOINTMENT INTO THE APPOINTMENTS TABLE IN SQL
 def make_appointment(connection,patient_id,practioner_id,selected_appointment_time,practioner_name):
+    #THE USER MAY HAVE SAT AT THE PROMPT UNTIL THE SLOT HAS PASSED SO ADDED CHECK TO ENSURE THAT WE DONT ALLOW THEM TO BOOK IT ANYMRE
+    if selected_appointment_time <= datetime.datetime.now():
+        print("Sorry, that time has just passed. Please choose another.")
+        return None
 
     try:
         with connection:
@@ -289,10 +295,13 @@ def make_appointment(connection,patient_id,practioner_id,selected_appointment_ti
 
     #Added a check to ensure that the booking is unique and not double booked
     except sqlite3.IntegrityError as error:
-        #print(error)
-        if "UNIQUE" not in str(error):
-            raise
-        print("Sorry, that slot has just been taken. Please choose another.")
+        if "UNIQUE" in str(error):
+            print("Sorry, that slot has just been taken. Please choose another.")
+        else:
+            print("Your request could not be saved. Please try again.")
+        return None
+    except sqlite3.Error:
+        print("Your request could not be saved. Please try again.")
         return None
 
     print(f"Your request for {selected_appointment_time:%A %d %B} at {selected_appointment_time:%H:%M} has been sent.")
@@ -400,17 +409,20 @@ def cancel_appointment(connection, appointment_id, patient_id):
 #THIS SECTION WOULD NEED TO BE COORDINATED WITH THE MHWP GROUP --> We need to make sure that the cancelled ones are shown as free slots.
 # + Need to check that when a practioner makes a change to the status (i.e confirms it) it shows up correctly under Booking Summary
 
-    with connection:
-        cancelled = connection.execute(
-            """
-            UPDATE appointments SET status = 'cancelled'
-            WHERE appointment_id = ? AND patient_id = ? AND status != 'cancelled'
-            """,
-            (appointment_id, patient_id),
-        )
-        if cancelled.rowcount == 0: #Returns True if it was cancelled, False if there was nothing to cancel
-            return False
-        send_out_email(connection, appointment_id, 'cancellation') #Function under sending_emails.py to send out the email when the cancellation is done
+    try:
+        with connection:
+            cancelled = connection.execute(
+                """
+                UPDATE appointments SET status = 'cancelled'
+                WHERE appointment_id = ? AND patient_id = ? AND status != 'cancelled'
+                """,
+                (appointment_id, patient_id),
+            )
+            if cancelled.rowcount == 0: #Returns True if it was cancelled, False if there was nothing to cancel
+                return False
+            send_out_email(connection, appointment_id, 'cancellation') #Function under sending_emails.py to send out the email when the cancellation is done
+    except sqlite3.Error:
+        return False #the with-block has already undone the cancellation, so it is never cancelled without its email
     return True
 
 #Show patients' upcoming and cancelled appointments in different sections
@@ -446,7 +458,8 @@ def booking_summary_flow(connection, patient_id):
         choice = input("\nEnter a number to cancel that appointment, or 'b' to go back: ").strip()
         if choice.lower() == 'b':
             return
-        if not (choice.isdigit() and int(choice) in index):
+        number = to_int(choice) if choice.isdigit() else None
+        if number not in index:
             print(f"Please enter a number between 1 and {len(index)}, or 'b'.")
             continue
 
@@ -454,7 +467,7 @@ def booking_summary_flow(connection, patient_id):
             print("Nothing was cancelled.")
             input("\nPress Enter to return to the patient menu.")
             continue
-        if cancel_appointment(connection, index[int(choice)], patient_id):
+        if cancel_appointment(connection, index[number], patient_id):
             print("Your appointment has been cancelled. A confirmation email has been sent.")
             input("\nPress Enter to return to the patient menu.")
             return

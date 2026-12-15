@@ -2,7 +2,12 @@ import getpass
 import sqlite3
 from datetime import datetime
 
-from utils import is_valid_date_of_birth, is_valid_email, is_valid_name
+from utils import (
+    is_valid_date_of_birth,
+    is_valid_email,
+    is_valid_name,
+    normalize_name,
+)
 
 PRACTITIONER_REGISTRATION_PASSCODE = "BEST_DOCTOR"
 
@@ -104,10 +109,13 @@ def run_register(connection):
     password = ask_hide_password("\nPassword: ")
 
     while True:
-        name = ask("\nName: ")
+        name = normalize_name(ask("\nName: "))
         if is_valid_name(name):
             break
-        print("\nPlease enter a valid name.")
+        print(
+            "\nEnter a name between 2 and 60 characters using letters, spaces, "
+            "hyphens, apostrophes, or periods."
+        )
 
     print("\nChoose a gender:\n"
           "1. Male\n"

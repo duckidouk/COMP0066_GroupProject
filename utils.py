@@ -6,6 +6,8 @@ import textwrap
 from datetime import datetime
 
 MAX_DATE_OF_BIRTH_AGE_YEARS = 200
+MIN_NAME_LENGTH = 2
+MAX_NAME_LENGTH = 60
 
 
 # Clear the terminal so each screen starts clean
@@ -92,11 +94,23 @@ def is_valid_email(email: str) -> bool:
     return re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) is not None
 
 
+def normalize_name(name: str) -> str:
+    return " ".join(name.split())
+
+
 def is_valid_name(name: str) -> bool:
+    if not isinstance(name, str):
+        return False
+
+    normalized_name = normalize_name(name)
     allowed_punctuation = " -'.’"
     return (
-        any(character.isalpha() for character in name)
-        and all(character.isalpha() or character in allowed_punctuation for character in name)
+        MIN_NAME_LENGTH <= len(normalized_name) <= MAX_NAME_LENGTH
+        and any(character.isalpha() for character in normalized_name)
+        and all(
+            character.isalpha() or character in allowed_punctuation
+            for character in normalized_name
+        )
     )
 
 

@@ -1,6 +1,6 @@
 import sqlite3
 from typing import Callable
-from utils import is_valid_email, is_valid_name, clear_screen
+from utils import is_valid_email, is_valid_name, normalize_name, clear_screen
 from resource_search import (
     get_unread_recommendation_count,
     patient_resources,
@@ -70,10 +70,12 @@ def edit_personal_details(connection: sqlite3.Connection, patient_id: int) -> No
                     value = prompt_until_valid(
                         "New name",
                         is_valid_name,
-                        "\nPlease enter a name containing letters; use only spaces or - ' . as punctuation.\n",
+                        "\nPlease enter a name between 2 and 60 characters using "
+                        "letters, spaces, hyphens, apostrophes, or periods.\n",
                     )
                     if value is None:
                         continue
+                    value = normalize_name(value)
                     with connection:
                         connection.execute(
                             "UPDATE users SET name = ? WHERE user_id = ?",
