@@ -74,7 +74,7 @@ def ask_user_for_date(prompt):
             continue
 
         try:
-            day,month = int(split_date[0]),int(split_date[1]) 
+            day,month = int(split_date[0]),int(split_date[1])
             if month < today_date.month:
                 year = today_date.year + 1 #DEFAULT YEAR = CURRENT YEAR BUT IF THE MONTH IS LESS THAN CURRENT MONTH THEN IT'S FOR NEXT YEAR
             else:

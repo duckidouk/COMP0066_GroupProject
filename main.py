@@ -11,7 +11,7 @@ except ModuleNotFoundError:
     sys.exit(1)
 
 from auth import login, register
-from mhwp_menu_fix import mhwp_menu
+from mhwp_menu import mhwp_menu
 from admin_menu import admin_menu
 from mood import ensure_daily_mood_entry
 from patient_menu import patient_menu

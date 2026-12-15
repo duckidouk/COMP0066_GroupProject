@@ -1,125 +1,126 @@
-import sqlite3
+
+
 import datetime
-import plotext as plt
-import os
-from utils import display_table, show_paged_list
-from patient_booking_appointment import user_confirmation, show_month
-from sending_emails import send_out_email
-from suicide_warning import (
-    acknowledge_suicide_warning_alert,
-    resolve_suicide_warning_alert,
-)
-from patient_view_emails import email_list
+import shutil
+import sqlite3
+import textwrap
+
+import sending_emails
+from patient_booking_appointment import show_month, user_confirmation
 from resource_search import (
     add_practitioner_recommendation,
     get_resources_for_recommendation,
     select_resource,
 )
-DATABASE_PATH = "therapy_link.db"
-
-connection = sqlite3.connect(DATABASE_PATH)
-cursor = connection.cursor()
+from suicide_warning import acknowledge_suicide_warning_alert, resolve_suicide_warning_alert
+from utils import clear_screen, display_table, show_paged_list
 
 
 def mhwp_menu(connection: sqlite3.Connection, user: sqlite3.Row) -> None:
-    os.system('clear')
+    """Run a practitioner's session using the connection opened by main."""
     practitioner = mhwp(user["user_id"], connection)
 
-
     while True:
-        os.system('clear')
-        open_alert_count = practitioner.get_open_suicide_alert_count()
+        try:
+            clear_screen()
+            if not practitioner.is_active():
+                print("Your account is no longer active. You have been logged out.")
+                return
 
-        print(
-            "\n================================\n"
-            "          MHWP MENU\n"
-            "================================\n\n"
-        )
+            open_alert_count = practitioner.get_open_suicide_alert_count()
 
-        if open_alert_count:
             print(
-                f"URGENT: {open_alert_count} suicide alert(s) are open. "
-                "Select menu item Suicide Alerts to view them.\n"
+                "\n================================\n"
+                "          MHWP MENU\n"
+                "================================\n\n"
             )
 
-        print(
-            "1. Show calendar\n"
-            "2. Patient Dashboard\n"
-            "3. Suicide alerts\n"
-            "4. View Email Logs\n"
-            "b. Log out\n"
-        )
-        choice = input("Choose an option (1-4), or B to logout: \n").strip()
+            if open_alert_count:
+                print(
+                    f"URGENT: {open_alert_count} suicide alert(s) are open. "
+                    "Select menu item Suicide Alerts to view them.\n"
+                )
 
-        match choice:
+            print(
+                "1. Show calendar\n"
+                "2. Patient Dashboard\n"
+                "3. Suicide alerts\n"
+                "4. View Email Logs\n"
+                "b. Log out\n"
+            )
 
-            case "1":
-                os.system('clear')
-                try:
+            while True:
+                choice = input("Choose an option (1-4), or B to log out: \n").strip().lower()
+                if choice in ("1", "2", "3", "4", "b"):
+                    break
+                print("Please enter a number between 1 and 4, or press B to log out.\n")
+
+            if not practitioner.is_active():
+                continue
+
+            clear_screen()
+            match choice:
+                case "1":
                     practitioner.calendar_flow()
-                except TypeError:
-                    print("There is a type error, expecting tuple. Contact DB administraror. \n")
-                except Exception as e:
-                    print(f"an error occured: {e} \n")
 
-            case "2":
-                os.system('clear')
-                try:
+                case "2":
                     practitioner.patient_dashboard()
-                except Exception as e:
-                    print(f"an error occured: {e} \n")
 
-            case "3":
-                os.system('clear')
-                practitioner.suicide_alert_menu()
+                case "3":
+                    practitioner.suicide_alert_menu()
 
-            case "4":
-                os.system('clear')
-                practitioner.getemails()
+                case "4":
+                    practitioner.getemails()
 
-            case "b":
-                os.system('clear')
-                try:
+                case "b":
                     print("You have been logged out. \n")
                     return
-                except Exception as e:
-                    print(f"Error: {e}")
 
-            case _:
-                print("please print a number between 1-5: \n")
-
+        except sqlite3.Error:
+            print("The database could not complete that action. Please try again.")
+            if input("Press Enter to retry or B to log out: ").strip().lower() == "b":
+                return
 
 
 class mhwp:
+    """Access patient records and bookings for one signed-in practitioner."""
 
-    connection = sqlite3.connect(DATABASE_PATH)
-    cursor = connection.cursor()
-
+    MAX_NOTE_LENGTH = 69420
+    MAX_RESOLUTION_LENGTH = 5000
 
     def __init__(self, practitioner_id, connection):
         self.practitioner_id = practitioner_id
         self.connection = connection
 
+    def is_active(self):
+        return self.connection.execute(
+            """SELECT 1 FROM users
+               WHERE user_id = ? AND role = 'practitioner' AND account_status = 'active'""",
+            (self.practitioner_id,),
+        ).fetchone() is not None
+
+    @staticmethod
+    def b_for_return():
+        while True:
+            choice = input("Press b to return: ").strip().lower()
+            if choice == "b":
+                return
+            print("Please press b to return.")
+
+    # Alerts
     def suicide_alert_menu(self, patient_id=None):
         if patient_id is not None and not self.is_my_patient(patient_id):
             print("This patient is not assigned to you.")
             self.b_for_return()
             return
 
-        while True:
+        while self.is_active():
             alerts = self.connection.execute(
                 """
-                SELECT swa.alert_id, u.name AS patient_name, swa.created_at,
-                       swa.acknowledged_at,
-                       CASE WHEN swa.mood_entry_id IS NOT NULL
-                            THEN 'mood' ELSE 'journal' END AS entry_type,
-                       COALESCE(me.comment, je.content) AS entry_content
+                SELECT swa.alert_id, swa.patient_id, u.name AS patient_name, swa.created_at,
+                       swa.acknowledged_at
                 FROM suicide_warning_alerts AS swa
                 JOIN users AS u ON u.user_id = swa.patient_id
-                LEFT JOIN mood_entries AS me
-                    ON me.mood_entry_id = swa.mood_entry_id
-                LEFT JOIN journal_entries AS je
-                    ON je.journal_entry_id = swa.journal_entry_id
                 WHERE swa.recipient_practitioner_id = ?
                   AND swa.status = 'open'
                   AND (? IS NULL OR swa.patient_id = ?)
@@ -140,7 +141,9 @@ class mhwp:
                 self.b_for_return()
                 return
 
+            numbered = {}
             for number, alert in enumerate(alerts, start=1):
+                numbered[str(number)] = alert
                 seen_marker = " (seen)" if alert["acknowledged_at"] else ""
                 print(
                     f"{number}. {alert['patient_name']} - "
@@ -154,43 +157,63 @@ class mhwp:
             if choice == "b":
                 return
 
-            if not choice.isdigit() or not 1 <= int(choice) <= len(alerts):
+            if choice not in numbered:
                 print("Please choose a listed alert or press B to return.")
                 continue
 
-            alert = alerts[int(choice) - 1]
+            alert = numbered[choice]
+            # An admin may have reassigned this alert while the list was open.
+            if not self.is_my_patient(alert["patient_id"]):
+                print("This patient is no longer assigned to you.")
+                continue
             with self.connection:
                 acknowledge_suicide_warning_alert(
-                    self.connection,
-                    alert["alert_id"],
-                    self.practitioner_id,
+                    self.connection, alert["alert_id"], self.practitioner_id
                 )
+                current = self.connection.execute(
+                    """
+                    SELECT CASE WHEN a.mood_entry_id IS NULL THEN 'journal' ELSE 'mood' END
+                               AS entry_type,
+                           COALESCE(m.comment, j.content) AS entry_content
+                    FROM suicide_warning_alerts AS a
+                    LEFT JOIN mood_entries AS m ON m.mood_entry_id = a.mood_entry_id
+                    LEFT JOIN journal_entries AS j ON j.journal_entry_id = a.journal_entry_id
+                    WHERE a.alert_id = ? AND a.recipient_practitioner_id = ?
+                      AND a.patient_id = ? AND a.status = 'open'
+                    """,
+                    (alert["alert_id"], self.practitioner_id, alert["patient_id"]),
+                ).fetchone()
+            if current is None:
+                print("This alert is no longer open or assigned to you.")
+                continue
+
             print(
                 f"\nPatient: {alert['patient_name']}\n"
-                f"Entry type: {alert['entry_type']}\n"
+                f"Entry type: {current['entry_type']}\n"
                 f"Recorded: {alert['created_at']}\n"
-                f"Entry: {alert['entry_content']}\n"
+                f"Entry: {current['entry_content']}\n"
             )
-            action = input(
-                "Enter R to resolve this alert, or B to return: "
-            ).strip().lower()
-            if action == "b":
-                continue
-            if action != "r":
+            while True:
+                action = input("Enter R to resolve this alert, or B to return: ").strip().lower()
+                if action in ("r", "b"):
+                    break
                 print("Please enter R or B.")
+            if action == "b":
                 continue
 
             while True:
                 resolution_note = input(
-                    "Resolution note (required; enter B to cancel): "
-                ).strip().lower()
-                if resolution_note == "b":
+                    "Resolution note (required, enter B to cancel): "
+                ).strip()
+                if resolution_note.lower() == "b":
                     break
-                if resolution_note:
+                if not resolution_note:
+                    print("A resolution note is required.")
+                elif len(resolution_note) > self.MAX_RESOLUTION_LENGTH:
+                    print(f"Please use at most {self.MAX_RESOLUTION_LENGTH} characters.")
+                else:
                     break
-                print("A resolution note is required.")
-
-            if resolution_note == "b":
+            if resolution_note.lower() == "b":
                 continue
 
             with self.connection:
@@ -206,9 +229,11 @@ class mhwp:
             else:
                 print("\nThis alert is no longer open or assigned to you.")
 
+    # Dashboard and patient navigation
+
     def patient_dashboard(self):
-        while True:
-            os.system('clear')
+        while self.is_active():
+            clear_screen()
             patients = self.get_patient_dashboard_rows()
 
             print(
@@ -221,92 +246,79 @@ class mhwp:
                 self.b_for_return()
                 return
 
+            width = shutil.get_terminal_size((80, 24)).columns
             numbered = {}
             table_rows = []
 
             for number, patient in enumerate(patients, start=1):
                 numbered[str(number)] = patient
 
-                next_appointment = patient["next_appointment"]
-                if next_appointment:
-                    next_appointment = datetime.datetime.fromisoformat(
-                        next_appointment
-                    ).strftime("%Y-%m-%d %H:%M")
+                appointment = patient["next_appointment"]
+                when = appointment[:16].replace("T", " ") if appointment else "-"
+                name = patient["patient_name"]
+                dob = patient["date_of_birth"]
+                gender = patient["gender"].replace("_", " ").title()
+                recent = patient["most_recent_mood_score"] or "-"
+                average = patient["avg_mood_score_14d"] or "-"
+                conditions = patient["conditions"] or "-"
+                alert = "Yes" if patient["has_open_suicide_alert"] else "-"
+                if width >= 140:
+                    table_rows.append((number, name, dob, gender, recent, average, conditions, when, alert))
+                else:
+                    # Keep all fields visible without splitting names or dates across columns.
+                    for line in (
+                        f"{number}. {name} | DOB {dob} | {gender}",
+                        f"   Mood: {recent} | 14-day average: {average} | Open suicide alert: {alert}",
+                        f"   Next confirmed appointment: {when}",
+                        f"   Conditions: {conditions}",
+                    ):
+                        print(textwrap.fill(line, width=max(10, width), subsequent_indent="   "))
+                    print()
 
-                condition_names = (
-                    patient["conditions"].split(", ")
-                    if patient["conditions"]
-                    else []
-                )
-                condition_text = ", ".join(condition_names[:2])
-                if len(condition_names) > 2:
-                    condition_text += ", ..."
-                condition_text = condition_text or "-"
-
-                table_rows.append(
+            if table_rows:
+                display_table(
                     (
-                        number,
-                        patient["patient_name"],
-                        patient["date_of_birth"],
-                        patient["gender"].replace("_", " ").title(),
-                        patient["most_recent_mood_score"]
-                        if patient["most_recent_mood_score"] is not None
-                        else "-",
-                        patient["avg_mood_score_14d"]
-                        if patient["avg_mood_score_14d"] is not None
-                        else "-",
-                        condition_text,
-                        next_appointment or "-",
-                        "Y" if patient["has_open_suicide_alert"] else "",
-                    )
+                        "No.",
+                        "Name",
+                        "DOB",
+                        "Gender",
+                        "Recent Mood",
+                        "Avg Mood (14d)",
+                        "Conditions",
+                        "Next Confirmed Appt",
+                        "Outstanding Suicide Alert",
+                    ),
+                    table_rows,
                 )
 
-            display_table(
-                (
-                    "No.",
-                    "Name",
-                    "DOB",
-                    "Gender",
-                    "Recent Mood",
-                    "Avg Mood (14d)",
-                    "Conditions",
-                    "Next Confirmed Appt",
-                    "Outstanding Suicide Alert",
-                ),
-                table_rows,
-            )
-
-            choice = input(
-                "\nEnter a patient number or B to go back: "
-            ).strip().lower()
-
-            if choice == "b":
-                os.system('clear')
-                return
-
-            if choice not in numbered:
+            while True:
+                choice = input("Enter a patient number or B to go back: ").strip().lower()
+                if choice == "b":
+                    return
+                if choice in numbered:
+                    break
                 print("Please enter a valid patient number.")
-                input("Press Enter to continue: ")
-                continue
 
             patient = numbered[choice]
 
-            #CALLING patient options dashboard
+            # CALLING patient options dashboard
             self.patient_options(patient)
 
-
-
-
     def patient_options(self, patient):
+        patient_id = patient["patient_id"]
+        patient_name = patient["patient_name"]
 
         while True:
-            os.system('clear')
-            open_alert_count = self.get_open_suicide_alert_count(
-                patient["patient_id"]
-            )
+            clear_screen()
+            if not self.is_my_patient(patient_id):
+                print("This patient is no longer assigned to you.")
+                self.b_for_return()
+                return
+
+            open_alert_count = self.get_open_suicide_alert_count(patient_id)
 
             print("\n=================================")
-            print(f"     Patient Name: {patient["patient_name"]}")
+            print(f"     Patient Name: {patient_name}")
             print("=================================\n")
 
             if open_alert_count:
@@ -317,102 +329,65 @@ class mhwp:
 
             print(
                 "1. Open patient's journal.\n"
-                "2. Look at patient's Mood entries. \n"
-                "3. Add a condition. \n"
-                "4. View and Remove a condition. \n"
-                "5. Add a note. \n"
-                "6. Recommend a resource. \n"
-                "7. Suicide alerts. \n"
+                "2. Look at patient's Mood entries.\n"
+                "3. Add a condition.\n"
+                "4. View and Remove a condition.\n"
+                "5. Add a note.\n"
+                "6. Recommend a resource.\n"
+                "7. Suicide alerts.\n"
             )
 
-            choice = input("Choose an option (1-7), or B to return: \n").strip().lower()
+            while True:
+                choice = input("Choose an option (1-7), or B to return: \n").strip().lower()
+                if choice in ("1", "2", "3", "4", "5", "6", "7", "b"):
+                    break
+                print("Please enter a number between 1 and 7, or press B to return.\n")
 
+            if not self.is_my_patient(patient_id):
+                continue
+
+            clear_screen()
             match choice:
-
                 case "1":
-                    os.system('clear')
-                    try:
-                        self.show_patient_journal(
-                            patient["patient_id"],
-                            patient["patient_name"]
-                        )
-                    except Exception as e:
-                        print(f"an error occured: {e} \n")
-                        self.b_for_return()
+                    self.show_patient_journal(patient_id, patient_name)
 
                 case "2":
-                    os.system('clear')
-                    try:
-                        self.show_patient_moods(
-                            patient["patient_id"],
-                            patient["patient_name"]
-                        )
-                    except Exception as e:
-                        print(f"an error occured: {e} \n")
+                    self.show_patient_moods(patient_id, patient_name)
 
                 case "3":
-                    os.system('clear')
-                    try:
-                        self.add_condition_flow(
-                            patient["patient_id"],
-                            patient["patient_name"]
-                        )
-                    except Exception as e:
-                        print(f"an error occured: {e} \n")
+                    self.add_condition_flow(patient_id, patient_name)
 
                 case "4":
-                    os.system('clear')
-                    try:
-                        self.remove_condition_flow(
-                            patient["patient_id"],
-                            patient["patient_name"]
-                        )
-                    except Exception as e:
-                        print(f"an error occured: {e} \n")
-
+                    self.remove_condition_flow(patient_id, patient_name)
 
                 case "5":
-                    os.system('clear')
-                    try:
-                        self.add_note_flow(
-                            patient["patient_id"],
-                            patient["patient_name"]
-                        )
-                    except Exception as e:
-                        print(f"Error: {e}")
+                    self.add_note_flow(patient_id, patient_name)
+
                 case "6":
-                    self.recommend_resource_flow(
-                        patient["patient_id"],
-                        patient["patient_name"],
-                    )
+                    self.recommend_resource_flow(patient_id, patient_name)
+
                 case "7":
-                    os.system('clear')
-                    self.suicide_alert_menu(patient["patient_id"])
+                    self.suicide_alert_menu(patient_id)
+
                 case "b":
                     break
-                case _:
-                    print("please print a number between 1-7: \n")
-            # self.show_patient_moods(
-            #     patient["patient_id"],
-            #     patient["patient_name"]
-            # )
 
+    # Mood history
     def show_patient_moods(self, patient_id, patient_name):
-        rows = self.connection.execute(
-            """
-            SELECT me.comment, me.score, me.created_at
-            FROM mood_entries AS me
-            JOIN patient_profiles AS pp
-                ON pp.patient_id = me.patient_id
-            WHERE pp.assigned_practitioner_id = ?
-                AND pp.patient_id = ?
-            ORDER BY datetime(me.created_at) DESC, me.mood_entry_id DESC
-            """,
-            (self.practitioner_id, patient_id)
-        ).fetchall()
-
-        while True:
-            os.system('clear')
+        while self.is_my_patient(patient_id):
+            rows = self.connection.execute(
+                """
+                SELECT me.comment, me.score, me.created_at
+                FROM mood_entries AS me
+                JOIN patient_profiles AS pp
+                    ON pp.patient_id = me.patient_id
+                WHERE pp.assigned_practitioner_id = ?
+                    AND pp.patient_id = ?
+                ORDER BY datetime(me.created_at) DESC, me.mood_entry_id DESC
+                """,
+                (self.practitioner_id, patient_id)
+            ).fetchall()
+            clear_screen()
             print(
                 "\n================================\n"
                 f"MOOD DASHBOARD: {patient_name}\n"
@@ -448,7 +423,7 @@ class mhwp:
             self.show_patient_mood_chart(patient_id, patient_name)
 
     def show_patient_mood_chart(self, patient_id, patient_name):
-        os.system('clear')
+        clear_screen()
         today = datetime.date.today()
         start_date = today - datetime.timedelta(days=29)
 
@@ -463,8 +438,7 @@ class mhwp:
                 AND date(me.created_at) BETWEEN ? AND ?
             ORDER BY datetime(me.created_at), me.mood_entry_id
             """,
-            (self.practitioner_id,patient_id,start_date.isoformat(),today.isoformat(),
-            )
+            (self.practitioner_id, patient_id, start_date.isoformat(), today.isoformat())
         ).fetchall()
 
         if not rows:
@@ -473,11 +447,12 @@ class mhwp:
             return
 
         # plotext positioning
-        days = [(datetime.date.fromisoformat(row["day"]) - start_date).days
-            for row in rows]
+        days = [
+            (datetime.date.fromisoformat(row["day"]) - start_date).days
+            for row in rows
+        ]
 
         scores = []
-
         for row in rows:
             scores.append(row["score"])
 
@@ -485,9 +460,35 @@ class mhwp:
         print(f"Average recorded mood: {sum(scores) / len(scores):.1f}/6")
         print(f"Entries recorded: {len(scores)}\n")
 
+        # plotext 6.1.0 (https://pypi.org/project/plotext/) is optional here.
+        try:
+            import plotext as plt
+        except ModuleNotFoundError:
+            plt = None
+
+        width = shutil.get_terminal_size((80, 24)).columns
+        if plt is None or width < 70:
+            print(f"{patient_name}: {start_date} to {today} (one column per day)")
+            points = set(zip(days, scores))
+            for score in range(6, 0, -1):
+                line = "".join("*" if (day, score) in points else " " for day in range(30))
+                print(f"{score} |{line}|")
+            print("   " + "".join("^" if day % 7 == 0 else " " for day in range(30)))
+            print("   ^ marks the start of each 7-day period.")
+        else:
+            self._plot_moods(plt, patient_name, start_date, days, scores, min(width, 80))
+            print("Green = 1 or 2 | Grey = 3 | Red = 4, 5 or 6")
+
+        print("1 = Excellent | 6 = Very low")
+        print("Days without an entry are left blank.")
+        while input("Press B to return to the mood table: ").strip().lower() != "b":
+            print("Please press B to return.")
+
+    @staticmethod
+    def _plot_moods(plt, patient_name, start_date, days, scores, width):
         fig = plt.figure
         fig.clear()
-        fig.plot_size(80, 20)
+        fig.plot_size(width, 20)
         fig.title(f"{patient_name}: mood over the past 30 days")
 
         # dot = recorded mood
@@ -499,23 +500,16 @@ class mhwp:
             5: (220, 70, 70),    # Red
             6: (255, 0, 0),      # Bright red
         }
-        markers = []
-
 
         markers = [
             plt.marker("●", pixel=mood_colours[score])
             for score in scores
         ]
 
-
-
-        fig.draw(fig.signal(days, scores, marker=markers))
-        # markers.append(plt.marker("●", pixel=color))
-
         # Dots
         fig.draw(fig.signal(days, scores, marker=markers))
 
-        # seperator for weeks
+        # separator for weeks
         ticks = [0, 7, 14, 21, 28]
         labels = [
             (start_date + datetime.timedelta(days=day)).strftime("%d %b")
@@ -530,84 +524,87 @@ class mhwp:
         fig.ruler("y").lim(1, 6).ticks([1, 2, 3, 4, 5, 6])
         fig.show()
 
-        print("\n1 = Excellent | 6 = Very low")
-        print("Red = worse | Green = better | Grey = unchanged or first entry")
-        print("Colours compare with the previous recorded entry.")
-        print("Days without an entry are left blank.")
-        print("Press B to return to the mood table.")
-        self.b_for_return()
-
-
+    # Bookings
 
     def get_upcoming_appointments(self):
-
-
-        """The practitioner future appointments, earliest first as a list of Rows."""
+        """Return upcoming bookings in chronological order."""
         return self.connection.execute(
             """
             SELECT a.appointment_id, a.scheduled_time, a.status,
             u.name AS patient_name
             FROM appointments as a
             JOIN users as u on u.user_id = a.patient_id
-            WHERE a.practitioner_id = ? AND a.scheduled_time >= ?
+            WHERE a.practitioner_id = ? AND a.scheduled_time > ?
             ORDER BY a.scheduled_time
             """,
             (self.practitioner_id, datetime.datetime.now().isoformat(timespec="seconds")),
         ).fetchall()
 
-        # cursor.close()
-        # connection.close()
-    def b_for_return(self):
-
-        while True:
-           choice = input("Press b to return: ").strip().lower()
-
-           if choice == 'b':
-               return
-           else:
-               print('Please press b to return: ')
-               continue
     def cancel_appointment(self, appointment_id):
-        connection = self.connection
-        with connection:
-            cursor = connection.execute(
-                """
-                UPDATE appointments SET status = 'cancelled'
-                WHERE appointment_id = ? AND practitioner_id = ? AND status != 'cancelled'
-                """,
-                (appointment_id, self.practitioner_id),
-            )
-            if cursor.rowcount == 0:
-                return False
-        return True
+        return self._change_booking(appointment_id, "cancelled")
 
     def confirm_appointment(self, appointment_id):
-        os.system('clear')
-        connection = self.connection
+        return self._change_booking(appointment_id, "confirmed")
 
-        with connection:
-            cursor = connection.execute(
+    def _change_booking(self, appointment_id, status):
+        """Commit the booking and both inbox records together before attempting SMTP."""
+        kind = {"confirmed": "confirmation", "cancelled": "cancellation"}[status]
+        subject, ending = sending_emails.email_body[kind]
+        now = datetime.datetime.now().isoformat(timespec="seconds")
+        with self.connection:
+            changed = self.connection.execute(
                 """
-                UPDATE appointments SET status = 'confirmed'
-                WHERE appointment_id = ? AND practitioner_id = ? AND status = 'requested'
+                UPDATE appointments SET status = ?
+                WHERE appointment_id = ? AND practitioner_id = ? AND scheduled_time > ?
+                  AND (status = 'requested' OR (status = 'confirmed' AND ? = 'cancelled'))
+                  AND EXISTS (
+                      SELECT 1 FROM patient_profiles AS pp
+                      JOIN users AS p ON p.user_id = pp.patient_id
+                      JOIN users AS m ON m.user_id = pp.assigned_practitioner_id
+                      WHERE pp.patient_id = appointments.patient_id
+                        AND pp.assigned_practitioner_id = appointments.practitioner_id
+                        AND p.account_status = 'active' AND m.account_status = 'active'
+                  )
                 """,
-                (appointment_id, self.practitioner_id),
+                (status, appointment_id, self.practitioner_id, now, status),
             )
-            if cursor.rowcount == 0:
+            if changed.rowcount != 1:
                 return False
+
+            recipients = self.connection.execute(
+                """SELECT u.user_id, u.name, u.email, a.scheduled_time
+                   FROM appointments AS a
+                   JOIN users AS u ON u.user_id IN (a.patient_id, a.practitioner_id)
+                   WHERE a.appointment_id = ?""",
+                (appointment_id,),
+            ).fetchall()
+            when = datetime.datetime.fromisoformat(recipients[0]["scheduled_time"])
+            body = f"The appointment on {when:%A %d %B %Y} at {when:%H:%M} {ending}"
+            self.connection.executemany(
+                """INSERT INTO emails (to_user_id, to_address, subject, body, sent_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                [(r["user_id"], r["email"], subject, body, now) for r in recipients],
+            )
+
+        # The shared sender overrides every recipient when a test address is set.
+        if sending_emails.TEST_TO_ADDRESS:
+            print("Saved to both inboxes. External delivery skipped in test mode.")
+        else:
+            for recipient in recipients:
+                message = f"Dear {recipient['name']},\n\n{body}\n\nSincerely,\nTherapyLink"
+                if not sending_emails.send_real_email(recipient["email"], subject, message):
+                    print(f"Saved to {recipient['name']}'s inbox. External email was not sent.")
         return True
 
-
-
     def calendar_flow(self):
-        os.system('clear')
+        clear_screen()
         actions_for_status = {
-            "requested": {"1":"confirm", "2":"cancel", "b":"back"},
-            "confirmed": {"2":"cancel", "b":"back"},
+            "requested": {"1": "confirm", "2": "cancel", "b": "back"},
+            "confirmed": {"2": "cancel", "b": "back"},
             "cancelled": {"b": "back"},
         }
 
-        while True:
+        while self.is_active():
             appointments = self.get_upcoming_appointments()
             if not appointments:
                 print("\nYou have no upcoming appointments.")
@@ -683,18 +680,11 @@ class mhwp:
                 new_status = "cancelled"
 
             if updated:
-                send_out_email(self.connection, appointment_id, 'confirmation' if action == "confirm" else 'cancellation')
                 print(f"Appointment {new_status}.")
             else:
                 print("This booking could not be updated.")
 
-
-
-
-
-    # Adding to a patient record
-
-    MAX_NOTE_LENGTH = 69420
+    # patient records
 
     def get_assigned_patients(self):
         """Patients allocated to this MHWP, A-Z, as a list of Rows."""
@@ -704,6 +694,7 @@ class mhwp:
             FROM patient_profiles AS pp
             JOIN users AS u ON u.user_id = pp.patient_id
             WHERE pp.assigned_practitioner_id = ?
+              AND u.account_status = 'active'
             ORDER BY u.name, u.user_id
             """,
             (self.practitioner_id,),
@@ -729,7 +720,8 @@ class mhwp:
                     SELECT ROUND(AVG(me.score), 1)
                     FROM mood_entries AS me
                     WHERE me.patient_id = u.user_id
-                      AND datetime(me.created_at) >= datetime('now', '-14 days')
+                      AND datetime(me.created_at) >= datetime('now', 'localtime', '-14 days')
+                      AND datetime(me.created_at) <= datetime('now', 'localtime')
                 ) AS avg_mood_score_14d,
                 (
                     SELECT GROUP_CONCAT(condition_names.name, ', ')
@@ -747,7 +739,7 @@ class mhwp:
                     WHERE a.patient_id = u.user_id
                       AND a.practitioner_id = ?
                       AND a.status = 'confirmed'
-                      AND datetime(a.scheduled_time) > datetime('now')
+                      AND datetime(a.scheduled_time) > datetime('now', 'localtime')
                 ) AS next_appointment,
                 EXISTS (
                     SELECT 1
@@ -759,6 +751,7 @@ class mhwp:
             FROM patient_profiles AS pp
             JOIN users AS u ON u.user_id = pp.patient_id
             WHERE pp.assigned_practitioner_id = ?
+              AND u.account_status = 'active'
             ORDER BY u.name, u.user_id
             """,
             (
@@ -772,8 +765,11 @@ class mhwp:
         """True only if the patient is allocated to this MHWP."""
         row = self.connection.execute(
             """
-            SELECT 1 FROM patient_profiles
-            WHERE patient_id = ? AND assigned_practitioner_id = ?
+            SELECT 1 FROM patient_profiles AS pp
+            JOIN users AS p ON p.user_id = pp.patient_id
+            JOIN users AS m ON m.user_id = pp.assigned_practitioner_id
+            WHERE pp.patient_id = ? AND pp.assigned_practitioner_id = ?
+              AND p.account_status = 'active' AND m.account_status = 'active'
             """,
             (patient_id, self.practitioner_id),
         ).fetchone()
@@ -800,6 +796,8 @@ class mhwp:
 
     def get_patient_conditions(self, patient_id):
         """Conditions already on this patient's record, with who added them."""
+        if not self.is_my_patient(patient_id):
+            return []
         return self.connection.execute(
             """
             SELECT c.condition_id, c.name, u.name AS added_by
@@ -814,6 +812,8 @@ class mhwp:
 
     def get_patient_notes(self, patient_id):
         """Notes on this patient's record, newest first, with who wrote them."""
+        if not self.is_my_patient(patient_id):
+            return []
         return self.connection.execute(
             """
             SELECT pn.content, pn.created_at, u.name AS added_by
@@ -827,6 +827,8 @@ class mhwp:
 
     def get_resolved_suicide_alerts(self, patient_id):
         """Resolved alerts for a patient, including their source and resolution."""
+        if not self.is_my_patient(patient_id):
+            return []
         return self.connection.execute(
             """
             SELECT swa.alert_id, swa.created_at, swa.resolved_at,
@@ -847,63 +849,48 @@ class mhwp:
         ).fetchall()
 
     def add_condition(self, patient_id, condition_id):
-        """Add a condition to an assigned patient's record.
-        Returns True if it was added, False if it was a duplicate or not allowed."""
-        os.system('clear')
-
-        if not self.is_my_patient(patient_id):
-            return False
-        try:
-            with self.connection:
-                self.connection.execute(
-                    """
-                    INSERT INTO patient_conditions (patient_id, condition_id, practitioner_id)
-                    VALUES (?, ?, ?)
-                    """,
-                    (patient_id, condition_id, self.practitioner_id),
-                )
-        # The primary key (patient_id, condition_id) rejects duplicates,
-        # so this is the second guard behind the check in the menu.
-        except sqlite3.IntegrityError:
-            return False
-        return True
+        """Check current allocation as part of the write, even after a long prompt."""
+        with self.connection:
+            result = self.connection.execute(
+                """
+                INSERT INTO patient_conditions (patient_id, condition_id, practitioner_id)
+                SELECT patient_id, ?, assigned_practitioner_id FROM patient_profiles
+                WHERE patient_id = ? AND assigned_practitioner_id = ?
+                  AND EXISTS (SELECT 1 FROM conditions WHERE condition_id = ?)
+                ON CONFLICT (patient_id, condition_id) DO NOTHING
+                """,
+                (condition_id, patient_id, self.practitioner_id, condition_id),
+            )
+        return result.rowcount == 1
 
     def remove_condition(self, patient_id, condition_id):
-        os.system('clear')
-        if not self.is_my_patient(patient_id):
-            return False
-
         with self.connection:
-            cursor = self.connection.execute(
-                """
-                DELETE FROM patient_conditions
-                WHERE patient_id = ? and condition_id = ?
-                """,
-                (patient_id, condition_id),
+            result = self.connection.execute(
+                """DELETE FROM patient_conditions
+                   WHERE patient_id = ? AND condition_id = ?
+                     AND EXISTS (SELECT 1 FROM patient_profiles
+                                 WHERE patient_id = ? AND assigned_practitioner_id = ?)""",
+                (patient_id, condition_id, patient_id, self.practitioner_id),
             )
-        return cursor.rowcount > 0
+        return result.rowcount == 1
 
     def add_note(self, patient_id, content):
-        """Add a note to an assigned patient's record. The timestamp and the
-        author are set here, never typed by the user.
-        Returns the timestamp if it was saved, None if not allowed."""
-        os.system('clear')
-
-        if not self.is_my_patient(patient_id):
+        """Return the timestamp if the assigned practitioner's note was saved."""
+        content = content.strip()
+        if len(content) > self.MAX_NOTE_LENGTH or not any(c.isalpha() for c in content):
             return None
         created_at = datetime.datetime.now().isoformat(timespec="seconds")
         with self.connection:
-            self.connection.execute(
-                """
-                INSERT INTO patient_notes (patient_id, practitioner_id, content, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (patient_id, self.practitioner_id, content, created_at),
+            result = self.connection.execute(
+                """INSERT INTO patient_notes (patient_id, practitioner_id, content, created_at)
+                   SELECT patient_id, assigned_practitioner_id, ?, ? FROM patient_profiles
+                   WHERE patient_id = ? AND assigned_practitioner_id = ?""",
+                (content, created_at, patient_id, self.practitioner_id),
             )
-        return created_at
+        return created_at if result.rowcount == 1 else None
 
     def show_patient_record(self, patient_id, patient_name):
-        os.system('clear')
+        clear_screen()
 
         print(
             "\n================================\n"
@@ -927,88 +914,65 @@ class mhwp:
             print(f"  [{when:%d %b %Y %H:%M}] {row['added_by'] or 'A former MHWP'}: {row['content']}")
 
     def add_condition_flow(self, patient_id, patient_name):
-        conditions = self.get_all_conditions()
-        if not conditions:
-            print("\nThe conditions list is empty. Contact the administrator.")
-            return
+        self._condition_flow(patient_id, patient_name, adding=True)
 
-        while True:
+    def remove_condition_flow(self, patient_id, patient_name):
+        self._condition_flow(patient_id, patient_name, adding=False)
+
+    def _condition_flow(self, patient_id, patient_name, adding):
+        action = "Add" if adding else "Remove"
+        while self.is_my_patient(patient_id):
             # Re-read every time so a condition added a moment ago is marked.
-            already_recorded = {row["condition_id"] for row in self.get_patient_conditions(patient_id)}
-            if len(already_recorded) == len(conditions):
-                os.system('clear')
-                print(f"\n{patient_name} already has every condition on the list.")
+            existing = self.get_patient_conditions(patient_id)
+            recorded = {row["condition_id"] for row in existing}
+            conditions = self.get_all_conditions() if adding else existing
+            if not conditions:
+                print("No conditions are available.")
+                self.b_for_return()
+                return
+            if adding and len(recorded) == len(conditions):
+                print(f"{patient_name} already has every condition on the list.")
+                self.b_for_return()
                 return
 
-            print(f"\nChoose a condition to add to {patient_name}'s record:")
+            if adding:
+                print(f"\nChoose a condition to add to {patient_name}'s record:")
+            else:
+                print(f"\nChoose a condition to remove from {patient_name}'s record:")
+
             numbered = {}
             for number, row in enumerate(conditions, start=1):
-                marker = "  (already recorded)" if row["condition_id"] in already_recorded else ""
-                print(f"  {number}. {row['name']}{marker}")
                 numbered[str(number)] = row
+                duplicate = adding and row["condition_id"] in recorded
+                marker = " (already recorded)" if duplicate else ""
+                print(f"  {number}. {row['name']}{marker}")
 
             choice = input("Enter a condition number or B to go back: ").strip().lower()
             if choice in ("b", "back"):
                 return
             if choice not in numbered:
-                os.system('clear')
-                print(f"Please enter a number between 1 and {len(numbered)}, or press B to go back.")
+                print("Please choose a listed number or B.")
                 continue
-
             condition = numbered[choice]
-            if condition["condition_id"] in already_recorded:
-                os.system('clear')
+            condition_id = condition["condition_id"]
+            if adding and condition_id in recorded:
                 print(f"{condition['name']} is already on {patient_name}'s record. Please choose another.")
                 continue
-
-            if not user_confirmation(f"Add {condition['name']} to {patient_name}'s record"):
+            direction = "to" if adding else "from"
+            if not user_confirmation(f"{action} {condition['name']} {direction} {patient_name}'s record?"):
                 print("No change made.")
                 continue
-
-            if self.add_condition(patient_id, condition["condition_id"]):
-                print(f"{condition['name']} added to {patient_name}'s record.")
+            change = self.add_condition if adding else self.remove_condition
+            if change(patient_id, condition_id):
+                result = "added" if adding else "removed"
+                print(f"{condition['name']} {result} {direction} {patient_name}'s record.")
             else:
-                print(f"{condition['name']} could not be added (it may already be recorded).")
-            return
-
-    def remove_condition_flow(self, patient_id, patient_name):
-        conditions = self.get_patient_conditions(patient_id)
-
-        if not conditions:
-            print(f"\n {patient_name} has no conditions to remove. \n")
-            return
-
-        while True:
-
-            print(f"Choose a condition to remove from {patient_name}'s record: ")
-
-            numbered = {}
-            for number, row in enumerate(conditions, start=1):
-
-                print(f"  {number}. {row['name']}")
-                numbered[str(number)] = row
-
-            choice = input(f"Enter a the condition you wish to remove between 1 and {len(numbered)} or B to go back: ").strip().lower()
-            if choice in ("b", "back"):
-                return
-            if choice not in numbered:
-                print(f"Please enter a number between 1 and {len(numbered)}, or press B to go back.")
-                continue
-
-            condition = numbered[choice]
-
-            if not user_confirmation(f"Remove {condition['name']} from {patient_name}'s record"):
-                print("No change made.")
-                continue
-
-            if self.remove_condition(patient_id, condition["condition_id"]):
-                print(f"{condition['name']} removed from {patient_name}'s record.")
-            else:
-                print(f"{condition['name']} could not be removed.")
+                print("The record or assignment has changed. Please check the dashboard.")
+            self.b_for_return()
             return
 
     def show_patient_notes(self, patient_id, patient_name):
-        os.system('clear')
+        clear_screen()
         if not self.is_my_patient(patient_id):
             print("This patient is not assigned to you.")
             return
@@ -1051,12 +1015,11 @@ class mhwp:
         if not self.is_my_patient(patient_id):
             print("This patient is not assigned to you.")
             self.b_for_return()
-
+            return
 
         self.show_patient_notes(patient_id, patient_name)
 
         print(f"\nWrite a note for {patient_name}'s record (max {self.MAX_NOTE_LENGTH} characters).")
-        print("Enter 'b' to go back without saving.\n")
 
         while True:
             print("Enter patient's note. Press B to return. \n")
@@ -1076,33 +1039,31 @@ class mhwp:
             created_at = self.add_note(patient_id, content)
             if created_at is None:
                 print("The note could not be saved.")
+                self.b_for_return()
                 return
             when = datetime.datetime.fromisoformat(created_at)
             self.show_patient_notes(patient_id, patient_name)
             print(f"Note saved at {when:%d %b %Y %H:%M:%S}.")
 
-        # self.b_for_return()
-
     def recommend_resource_flow(self, patient_id, patient_name):
-        try:
-            is_assigned = self.is_my_patient(patient_id)
-            resources = get_resources_for_recommendation(self.connection)
-        except sqlite3.Error as error:
-            print(f"\nCould not load resources because of a database error: {error}")
-            self.b_for_return()
-            return
-
-        if not is_assigned:
+        if not self.is_my_patient(patient_id):
             print("This patient is not assigned to you.")
             self.b_for_return()
             return
-
+        resources = get_resources_for_recommendation(self.connection)
         if not resources:
-            print("\nThere are no resources available to recommend.")
+            print("There are no resources available.")
             self.b_for_return()
             return
 
-        selected_resource = select_resource(resources)
+        while True:
+            try:
+                selected_resource = select_resource(resources)
+                break
+            except ValueError:
+                # The shared selector converts digit-like input such as ² with int().
+                print("Please enter a valid resource number or B.")
+
         if selected_resource is None:
             return
         resource_id, resource_name, resource_url = selected_resource
@@ -1113,82 +1074,19 @@ class mhwp:
             self.b_for_return()
             return
 
-        try:
-            saved = add_practitioner_recommendation(
-                self.connection,
-                patient_id,
-                self.practitioner_id,
-                resource_id,
-            )
-            still_assigned = self.is_my_patient(patient_id) if not saved else True
-        except sqlite3.Error as error:
-            print(f"\nCould not save the recommendation because of a database error: {error}")
-            self.b_for_return()
-            return
-
+        saved = add_practitioner_recommendation(
+            self.connection, patient_id, self.practitioner_id, resource_id
+        )
         if saved:
-            print(f"\n{resource_name} was recommended to {patient_name}.")
-        elif not still_assigned:
-            print("\nThe recommendation was not saved because this patient is no longer assigned to you.")
+            print(f"{resource_name} was recommended to {patient_name}.")
+        elif not self.is_my_patient(patient_id):
+            print("The patient is no longer assigned to you.")
         else:
-            print(f"\n{resource_name} has already been recommended to {patient_name}.")
+            print(f"{resource_name} has already been recommended to {patient_name}.")
         self.b_for_return()
 
-
-
-    # def patient_record_flow(self):
-    #     os.system('clear')
-    #     while True:
-    #         patients = self.get_assigned_patients()
-    #         if not patients:
-    #             print("\nYou have no assigned patients.")
-    #             self.b_for_return()
-    #             return
-
-    #         print("\nYour patients:")
-    #         numbered = {}
-    #         for number, row in enumerate(patients, start=1):
-    #             print(f"  {number}. {row['patient_name']}")
-    #             numbered[str(number)] = row
-
-    #         choice = input("Enter a patient number or B to go back: ").strip().lower()
-    #         if choice in ("b", "back"):
-    #             return
-    #         if choice not in numbered:
-    #             print(f"Please enter a number between 1 and {len(numbered)}, or press B to go back.")
-    #             continue
-
-    #         patient_id = numbered[choice]["patient_id"]
-    #         patient_name = numbered[choice]["patient_name"]
-
-    #         while True:
-    #             os.system('clear')
-
-    #             self.show_patient_record(patient_id, patient_name)
-    #             print(
-    #                 "\n1. Add a condition\n"
-    #                 "2. Remove a condition\n"
-    #                 "3. Add a note\n"
-    #                 "b. Back to patient list\n"
-    #             )
-    #             action = input("Choose an option (1, 2, 3, b): ").strip().lower()
-
-    #             if action == "1":
-    #                 self.add_condition_flow(patient_id, patient_name)
-    #             elif action == "2":
-    #                 self.remove_condition_flow(patient_id, patient_name)
-    #             elif action == "3":
-    #                 self.add_note_flow(patient_id, patient_name)
-    #             elif action in ("b", "back"):
-    #                 os.system('clear')
-    #                 break
-    #             else:
-    #                 print("Please enter 1, 2, 3 or b.")
-
-
-
     def show_patient_journal(self, patient_id, patient_name):
-        os.system('clear')
+        clear_screen()
         if not self.is_my_patient(patient_id):
             print("This patient is not assigned to you.")
             self.b_for_return()
@@ -1197,18 +1095,19 @@ class mhwp:
         def load_rows():
             return self.connection.execute(
                 """
-                SELECT content, created_at
-                FROM journal_entries
-                WHERE patient_id = ?
-                ORDER BY datetime(created_at) DESC, journal_entry_id DESC
+                SELECT j.content, j.created_at
+                FROM journal_entries AS j
+                JOIN patient_profiles AS pp ON pp.patient_id = j.patient_id
+                WHERE j.patient_id = ? AND pp.assigned_practitioner_id = ?
+                ORDER BY datetime(j.created_at) DESC, j.journal_entry_id DESC
                 """,
-                (patient_id,)
+                (patient_id, self.practitioner_id),
             ).fetchall()
 
         if not load_rows():
             print(f"\n{patient_name} has no journal entries.")
             self.b_for_return()
-
+            return
 
         def show_row(number, row):
             date = datetime.datetime.fromisoformat(row[1])
@@ -1217,35 +1116,45 @@ class mhwp:
             return f"{number:<5}{date_text:<22}{preview}"
 
         def open_row(row):
-            os.system('clear')
+            if not self.is_my_patient(patient_id):
+                print("This patient is no longer assigned to you.")
+                self.b_for_return()
+                return True
+            clear_screen()
             print(row[0])  # Display the complete journal entry.
             input("\nPress Enter to return to the journal list...")
             return False
 
-
-
-        show_paged_list(
-            load_items=load_rows,
-            screen_title=f"JOURNAL: {patient_name}",
-            column_titles=f"{'No':<5}{'Date':<22}{'Entry'}",
-            make_row_text=show_row,
-            open_item=open_row,
-            item_name="journal entry",
-            action_text="view",
-            back_to="patient options",
-            search_columns=(0,),
-            search_hint="journal content"
-       )
+        while self.is_my_patient(patient_id):
+            try:
+                show_paged_list(
+                    load_items=load_rows,
+                    screen_title=f"JOURNAL: {patient_name}",
+                    column_titles=f"{'No':<5}{'Date':<22}{'Entry'}",
+                    make_row_text=show_row,
+                    open_item=open_row,
+                    item_name="journal entry",
+                    action_text="view",
+                    back_to="patient options",
+                    search_columns=(0,),
+                    search_hint="journal content",
+                )
+                return
+            except ValueError:
+                input("Invalid journal or page number. Press Enter to try again.")
 
     def getemails(self):
-        email = self.connection.execute(
-            "SELECT 1 FROM emails WHERE to_user_id = ? LIMIT 1",
-            (self.practitioner_id,)
-        ).fetchone()
-
-        if email is None:
+        """Show recorded notifications without making claims about SMTP delivery."""
+        messages = self.connection.execute(
+            """SELECT subject, body, sent_at, to_address FROM emails
+               WHERE to_user_id = ? ORDER BY sent_at DESC, email_id DESC""",
+            (self.practitioner_id,),
+        ).fetchall()
+        if not messages:
             print("You have no emails.\n")
-            input("Press Enter to return to the menu.")
-            return
-
-        return email_list(self.connection, self.practitioner_id)
+        for number, message in enumerate(messages, 1):
+            when = datetime.datetime.fromisoformat(message["sent_at"])
+            print(f"\n{number}. {message['subject']}")
+            print(f"Recorded {when:%d %b %Y at %H:%M} for {message['to_address']}")
+            print(message["body"])
+        input("\nPress Enter to return to the practitioner menu.")
