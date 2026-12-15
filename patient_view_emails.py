@@ -19,6 +19,7 @@ def email_list(connection,user_id):
 
     if not emails:
         print("No notifications.")
+        input("\nPress Enter to return to menu.")
         return None
 
     email_id = emails[0]['to_address']
