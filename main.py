@@ -11,7 +11,7 @@ except ModuleNotFoundError:
     sys.exit(1)
 
 from auth import login, register
-from mhwp_menu import mhwp_menu
+from mhwp_menu_fix import mhwp_menu
 from admin_menu import admin_menu
 from mood import ensure_daily_mood_entry
 from patient_menu import patient_menu
@@ -96,11 +96,20 @@ def main():
 
 if __name__ == "__main__":
 
-    try:
-        main()
-    except Exception as e:
-        print(e)
-        print('Running again: ')
-        initialize_database_if_needed()
-    finally:
-        print('Goodbye')
+    while True:
+
+        try:
+            main()
+            break
+        except ValueError:
+            print('Value Error, try again.')
+
+        except sqlite3.Error:
+            print('A db error occurer. Please start again')
+            initialize_database_if_needed()
+            break
+        except Exception as e:
+            print(e)
+            print('Exception happened.')
+
+    print('Goodbye')
