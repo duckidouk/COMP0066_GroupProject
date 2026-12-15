@@ -2,6 +2,14 @@ import sqlite3
 import sys
 from contextlib import closing
 
+
+try:
+    import plotext
+except ModuleNotFoundError:
+    print("Missing dependency: plotext.")
+    print("Run: python -m pip install -r requirements.txt")
+    sys.exit(1)
+
 from auth import login, register
 from mhwp_menu import mhwp_menu
 from admin_menu import admin_menu
