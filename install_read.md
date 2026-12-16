@@ -33,5 +33,5 @@ CODE BELOW:
 - Real email delivery is optional. It requires valid sender configuration in `sending_emails.py` (line 14) and the `THERAPYLINK_SMTP_TOKEN` environment variable. Run the below in terminal.
 
 ```
-  export THERAPYLINK_SMTP_TOKEN="tmwyrwiptbxtmltm”
+  export THERAPYLINK_SMTP_TOKEN="tmwyrwiptbxtmltm"
   ```
