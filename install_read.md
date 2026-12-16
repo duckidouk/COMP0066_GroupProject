@@ -31,3 +31,8 @@ CODE BELOW:
 - The first launch via **main.py** automatically creates `therapy_link.db`. This is the database tables and sample data. 
 
 - Real email delivery is optional. It requires valid sender configuration in `sending_emails.py` and the `THERAPYLINK_SMTP_TOKEN` environment variable.
+
+Email configuration: 
+Run export THERAPYLINK_SMTP_TOKEN="tmwyrwiptbxtmltm” in terminal 
+
+Amend the email address in sending_emails.py (line 14) to receive the Cancellation/Confirmation/Suicide Alert email
